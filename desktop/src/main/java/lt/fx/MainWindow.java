@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 public final class MainWindow {
     private final Stage stage;
     final EngineClient client;
-    private final ExecutorService workers = Executors.newFixedThreadPool(6, r -> {
+    private final ExecutorService workers = Executors.newFixedThreadPool(RuntimeProfile.uiWorkerCount(), r -> {
         Thread t = new Thread(r, "kitsunelink-ui-worker"); t.setDaemon(true); return t;
     });
     private final ScheduledExecutorService poller = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -341,7 +341,7 @@ public final class MainWindow {
         if (polling.compareAndSet(false, true)) fetchState();
     }
     void startPolling() {
-        pollingTask = poller.scheduleWithFixedDelay(this::pollNow, 0, 900, TimeUnit.MILLISECONDS);
+        pollingTask = poller.scheduleWithFixedDelay(this::pollNow, 0, RuntimeProfile.pollIntervalMillis(), TimeUnit.MILLISECONDS);
     }
     void stopPolling() {
         if (pollingTask != null) pollingTask.cancel(true);
