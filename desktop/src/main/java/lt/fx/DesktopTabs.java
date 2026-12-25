@@ -1309,7 +1309,7 @@ final class DesktopTabs {
             list.setCellFactory(v -> new ListCell<>() { @Override protected void updateItem(Map<String, Object> s, boolean empty) {
                 super.updateItem(s, empty);
                 if (empty || s == null) setText(null);
-                else setText((UiSupport.str(s, "kind").equals("folder") ? "▰ Folder  " : "▤ File  ") + UiSupport.str(s, "name") + "   —   " + UiSupport.str(s, "path") + (UiSupport.bool(s, "exists", true) ? "" : "   (missing!)"));
+                else setText((UiSupport.str(s, "kind").equals("folder") ? "▰ Folder  " : "▤ File  ") + UiSupport.str(s, "name") + "   —   " + UiSupport.str(s, "path") + (UiSupport.bool(s, "expired") ? "   (EXPIRED)" : UiSupport.num(s, "expiresAt") > 0 ? "   (temporary)" : "") + (UiSupport.bool(s, "exists", true) ? "" : "   (missing!)"));
             }});
             VBox.setVgrow(list, Priority.ALWAYS);
             getChildren().addAll(sectionTitle("Your shared items"), muted("Share folders or files so paired devices can browse, view and stream them without copying. Sharing is read-only: other devices cannot change or delete your files."), list,
@@ -1318,7 +1318,7 @@ final class DesktopTabs {
         void onState(Map<String, Object> state) {
             knownPeers = UiSupport.maps(state.get("peers"));
             List<Map<String, Object>> shares = UiSupport.maps(state.get("shares"));
-            String next = shares.stream().map(s -> UiSupport.str(s, "name") + "|" + UiSupport.str(s, "path") + "|" + UiSupport.bool(s, "exists") + "|" + String.valueOf(s.getOrDefault("allowedPeers", List.of()))).reduce("", (a, b) -> a + ";" + b);
+            String next = shares.stream().map(s -> UiSupport.str(s, "name") + "|" + UiSupport.str(s, "path") + "|" + UiSupport.bool(s, "exists") + "|" + UiSupport.num(s, "expiresAt") + "|" + String.valueOf(s.getOrDefault("allowedPeers", List.of()))).reduce("", (a, b) -> a + ";" + b);
             if (!next.equals(signature)) {
                 String keep = list.getSelectionModel().getSelectedItem() == null ? null : UiSupport.str(list.getSelectionModel().getSelectedItem(), "name");
                 signature = next; list.getItems().setAll(shares);
@@ -1360,8 +1360,17 @@ final class DesktopTabs {
             for (Path path : UiSupport.chooseFiles(win.stage(), "Choose files to share")) add(path);
         }
         private void add(Path path) {
-            win.async(() -> win.client.post("/api/shares/add", body("path", path.toAbsolutePath().toString())),
-                    result -> { win.setStatus("Shared " + path.getFileName()); signature = ""; win.pollNow(); },
+            ChoiceDialog<String> duration = new ChoiceDialog<>("No expiry", List.of("No expiry", "1 hour", "8 hours", "24 hours", "7 days"));
+            duration.initOwner(win.stage()); duration.setTitle("Share duration");
+            duration.setHeaderText("Choose how long this item should remain shared");
+            Optional<String> chosen = duration.showAndWait(); if (chosen.isEmpty()) return;
+            long seconds = switch (chosen.get()) {
+                case "1 hour" -> 3600L; case "8 hours" -> 8L * 3600;
+                case "24 hours" -> 24L * 3600; case "7 days" -> 7L * 24 * 3600;
+                default -> 0L;
+            };
+            win.async(() -> win.client.post("/api/shares/add", body("path", path.toAbsolutePath().toString(), "expiresInSeconds", seconds)),
+                    result -> { win.setStatus("Shared " + path.getFileName() + (seconds == 0 ? "" : " temporarily")); signature = ""; win.pollNow(); },
                     ex -> UiSupport.warn(win.stage(), "Share", MainWindow.shortError(ex)));
         }
         private void remove() {
