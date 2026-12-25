@@ -40,10 +40,9 @@ public final class PhoneFeatureRegression {
                 check(get("/?k=" + token, null, null).code == 403, "token cannot be used twice");
                 Resp page = get("/", cookie, null);
                 check(page.code == 200 && page.body.contains("KitsuneLink") && page.headers.get("Content-Security-Policy") != null, "page served with a CSP");
-                check(page.body.contains("id=\\"draw\\"") && page.body.contains("voicePick") && page.body.contains("sendDraw"), "phone drawing pad and voice-note recorder are available");
+                check(page.body.contains("id=\"draw\"") && page.body.contains("voicePick") && page.body.contains("sendDraw"), "phone drawing pad and voice-note recorder are available");
                 check(get("/api/files", "klsess=forged", null).code == 401, "forged cookie refused");
 
-                // upload: confined to downloads/Phone, names sanitised, never overwrites
                 Resp up = post("/up?name=" + enc("../../evil.txt"), cookie, "1", "hello".getBytes(StandardCharsets.UTF_8));
                 check(up.code == 200, "upload accepted: " + up.body);
                 Path phoneDir = root.resolve("downloads/Phone");
@@ -57,7 +56,6 @@ public final class PhoneFeatureRegression {
                 check(post("/up?name=x.txt", null, "1", "no cookie".getBytes(StandardCharsets.UTF_8)).code == 401, "upload without session refused");
                 check(names(phoneDir).stream().noneMatch(n -> n.endsWith(".part")), "no partial files left behind");
 
-                // resumable upload: a disconnected/reselected file resumes at the server-confirmed byte offset
                 Resp init = post("/up/init?name=" + enc("resumable.bin") + "&size=10", cookie, "1", new byte[0]);
                 check(init.code == 200 && init.body.contains("\"offset\":0"), "resumable upload initialized: " + init.body);
                 int idStart = init.body.indexOf("uploadId") + 11;
@@ -70,7 +68,6 @@ public final class PhoneFeatureRegression {
                 check(get("/up/status?id=" + uploadId, cookie, null).body.contains("\"offset\":4"), "resume status reports durable offset");
                 check(Files.exists(phoneDir.resolve(".phone-resume.json")), "resume metadata is persisted beside the partial upload");
 
-                // Restart the engine and phone server: the same upload ID must recover from disk.
                 engine.stop();
                 phone = new PhoneFeature((who, t) -> texts.add(who + ":" + t));
                 engine = new Engine(cfg, 0, 0, 0, Map.of("phone-port", "0"));
@@ -93,10 +90,8 @@ public final class PhoneFeatureRegression {
                 check(Files.readString(phoneDir.resolve("resumable.bin")).equals("1234567890"), "resumed content intact");
                 check(get("/up/status?id=" + uploadId, cookie, null).code == 404, "finished resume token invalidated");
 
-                // text
                 check(post("/text", cookie, "1", "https://example.org".getBytes(StandardCharsets.UTF_8)).code == 200 && texts.size() == 1, "text delivered");
 
-                // downloads: only regular files directly inside the share folder
                 Path share = root.resolve("home/phone-share");
                 Files.createDirectories(share);
                 Files.writeString(share.resolve("song.txt"), "from the pc");
@@ -111,7 +106,7 @@ public final class PhoneFeatureRegression {
                 try {
                     Files.createSymbolicLink(share.resolve("link.txt"), root.resolve("home/secret.txt"));
                     check(get("/dl/link.txt", cookie, null).code == 404, "symlink out of the share is not served");
-                } catch (UnsupportedOperationException | IOException noSymlinks) { /* e.g. Windows without privilege */ }
+                } catch (UnsupportedOperationException | IOException noSymlinks) { }
 
                 @SuppressWarnings("unchecked") Map<String, Object> st = (Map<String, Object>) engine.routes.get("GET /api/phone/status").handle(none);
                 check(Boolean.TRUE.equals(st.get("running")) && ((Number) st.get("sessions")).intValue() == 1, "status reports one session");
