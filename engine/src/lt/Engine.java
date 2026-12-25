@@ -318,6 +318,7 @@ public final class Engine {
                 "code", Config.formatCode(cfg.code()),
                 "oneTimeCode", temporaryCode == null || temporaryCodeExpiry == 0 ? "" : Config.formatCode(temporaryCode),
                 "oneTimeCodeExpiresAt", temporaryCodeExpiry,
+                "oneTimeCodeReservedBy", cfg.oneTimeCodeReservedBy() == null ? "" : cfg.oneTimeCodeReservedBy(),
                 "encryption", cfg.encryption(),
                 "autoAccept", cfg.autoAccept(),
                 "notifications", cfg.notifications(),
