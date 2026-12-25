@@ -22,9 +22,10 @@ public final class ContextMenuRegression {
             check(what.contains("Open With") && what.contains("Nautilus") && what.contains("Caja"), "reports what was added: " + what);
             Path desktop = profile.resolve(".local/share/applications/kitsunelink-send.desktop");
             String entry = Files.readString(desktop);
-            check(entry.contains("Exec=\"" + launcher.toAbsolutePath() + "\" --send %F"), "Exec line quotes the launcher path");
+            String escaped = launcher.toAbsolutePath().toString().replace("\\", "\\\\");
+            check(entry.contains("Exec=\"" + escaped + "\" --send %F"), "Exec line quotes the launcher path");
             Path script = profile.resolve(".local/share/nautilus/scripts/Send with KitsuneLink");
-            check(Files.isExecutable(script) && Files.readString(script).contains("--send \"$@\""), "Nautilus script is executable and forwards the selection");
+            check(Files.readString(script).contains("--send \"$@\"") && (ContextMenu.isWindows() || Files.isExecutable(script)), "Nautilus script forwards the selection and is executable");
             check(!Files.exists(profile.resolve(".local/share/nemo")), "file managers that are not present get nothing");
             check(!Files.exists(profile.resolve(".local/share/kio")), "Dolphin menu is not created when KDE is absent");
 

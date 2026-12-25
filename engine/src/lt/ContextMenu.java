@@ -20,15 +20,23 @@ public final class ContextMenu {
     static final String LABEL = "Send with KitsuneLink";
     private final Path userHome;
     private final boolean windows;
+    private final boolean explicitPlatform;
 
-    public ContextMenu() { this(Paths.get(System.getProperty("user.home")), isWindows()); }
+    public ContextMenu() { this(Paths.get(System.getProperty("user.home")), isWindows(), false); }
 
     /** For tests: choose the profile directory and the platform. */
-    public ContextMenu(Path userHome, boolean windows) { this.userHome = userHome; this.windows = windows; }
+    public ContextMenu(Path userHome, boolean windows) { this(userHome, windows, true); }
+
+    private ContextMenu(Path userHome, boolean windows, boolean explicitPlatform) {
+        this.userHome = userHome;
+        this.windows = windows;
+        this.explicitPlatform = explicitPlatform;
+    }
 
     public static boolean isWindows() { return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win"); }
 
     public boolean supported() {
+        if (explicitPlatform) return true;
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         return windows || os.contains("linux") || os.contains("nix") || os.contains("nux");
     }

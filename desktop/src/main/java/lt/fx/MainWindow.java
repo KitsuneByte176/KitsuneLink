@@ -39,7 +39,8 @@ public final class MainWindow {
     private final StackPane pageHost = new StackPane();
     private final Map<String, javafx.scene.Node> pages = new LinkedHashMap<>();
     private final Map<String, Button> navButtons = new LinkedHashMap<>();
-    private final Map<String, String> navGlyphs = new LinkedHashMap<>();
+    private final Map<String, Integer> navBadges = new HashMap<>();
+    private boolean compactNav;
     private String selectedPage = "Dashboard";
     private final DesktopTabs.DashboardTab dashboard;
     private final DesktopTabs.DevicesTab devices;
@@ -176,7 +177,6 @@ public final class MainWindow {
         scroll.getStyleClass().add("page-scroll");
         pages.put(name, scroll);
         navGlyphs.put(name, glyph);
-        navGlyphs.put(name, glyph);
         Button b = new Button(glyph + "   " + name);
         b.getStyleClass().add("nav-button");
         b.setMaxWidth(Double.MAX_VALUE);
@@ -196,7 +196,8 @@ public final class MainWindow {
         privacy.setVisible(!compact); privacy.setManaged(!compact);
         navDivider.setVisible(!compact); navDivider.setManaged(!compact);
         navButtons.forEach((name, button) -> {
-            button.setText(compact ? navGlyphs.get(name) : navGlyphs.get(name) + "   " + name);
+            compactNav = compact;
+            button.setText(navText(name));
             button.setAlignment(compact ? Pos.CENTER : Pos.CENTER_LEFT);
             button.setTooltip(new Tooltip(name));
         });
@@ -222,12 +223,20 @@ public final class MainWindow {
     public boolean keepRunningInBackground() { return appearancePrefs().getBoolean("keepRunningInBackground", true); }
     public void setKeepRunningInBackground(boolean value) { appearancePrefs().putBoolean("keepRunningInBackground", value); }
 
+    private String navText(String name) {
+        int n = navBadges.getOrDefault(name, 0);
+        String glyph = navGlyphs.getOrDefault(name, "");
+        if (compactNav) return n > 0 ? glyph + " " + n : glyph;
+        return glyph + "   " + name + (n > 0 ? "   (" + n + ")" : "");
+    }
+
     /** Shows a small count next to a navigation entry (0 clears it). */
     void setBadge(String page, int count) {
         Platform.runLater(() -> {
             Button b = navButtons.get(page);
             if (b == null) return;
-            b.setText(navGlyphs.getOrDefault(page, "") + "   " + page + (count > 0 ? "   (" + count + ")" : ""));
+            navBadges.put(page, count);
+            b.setText(navText(page));
         });
     }
 
