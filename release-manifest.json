@@ -1,6 +1,6 @@
 {
   "product": "KitsuneLink",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "milestone": "M17",
   "artifact_type": "source-release-candidate",
   "java_target": 17,

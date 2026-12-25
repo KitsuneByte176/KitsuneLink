@@ -39,6 +39,7 @@ public final class MainWindow {
     private final StackPane pageHost = new StackPane();
     private final Map<String, javafx.scene.Node> pages = new LinkedHashMap<>();
     private final Map<String, Button> navButtons = new LinkedHashMap<>();
+    private final Map<String, String> navGlyphs = new LinkedHashMap<>();
     private String selectedPage = "Dashboard";
     private final DesktopTabs.DashboardTab dashboard;
     private final DesktopTabs.DevicesTab devices;
@@ -47,6 +48,7 @@ public final class MainWindow {
     private final DesktopTabs.ClipboardTab clipboard;
     private final DesktopTabs.SharesTab shares;
     private final DesktopTabs.SyncTab sync;
+    private final PhoneTab phone;
     private final DesktopTabs.SettingsTab settings;
     private final DesktopTabs.HistoryTab history;
     private final DesktopTabs.DiagnosticsTab diagnostics;
@@ -67,6 +69,7 @@ public final class MainWindow {
         this.clipboard = new DesktopTabs.ClipboardTab(this);
         this.shares = new DesktopTabs.SharesTab(this);
         this.sync = new DesktopTabs.SyncTab(this);
+        this.phone = new PhoneTab(this);
         this.settings = new DesktopTabs.SettingsTab(this);
         this.history = new DesktopTabs.HistoryTab(this);
         this.diagnostics = new DesktopTabs.DiagnosticsTab(this);
@@ -96,6 +99,7 @@ public final class MainWindow {
         addPage("Transfers", "⇅", transfers);
         addPage("Browse", "▤", browse);
         addPage("Clipboard", "▣", clipboard);
+        addPage("Phone", "☎", phone);
         addPage("My shares", "◇", shares);
         addPage("Sync", "⟳", sync);
         addPage("History", "◷", history);
@@ -172,6 +176,7 @@ public final class MainWindow {
         scroll.getStyleClass().add("page-scroll");
         pages.put(name, scroll);
         navGlyphs.put(name, glyph);
+        navGlyphs.put(name, glyph);
         Button b = new Button(glyph + "   " + name);
         b.getStyleClass().add("nav-button");
         b.setMaxWidth(Double.MAX_VALUE);
@@ -216,6 +221,87 @@ public final class MainWindow {
     public String savedAccent() { return appearancePrefs().get("accent", "#168F83"); }
     public boolean keepRunningInBackground() { return appearancePrefs().getBoolean("keepRunningInBackground", true); }
     public void setKeepRunningInBackground(boolean value) { appearancePrefs().putBoolean("keepRunningInBackground", value); }
+
+    /** Shows a small count next to a navigation entry (0 clears it). */
+    void setBadge(String page, int count) {
+        Platform.runLater(() -> {
+            Button b = navButtons.get(page);
+            if (b == null) return;
+            b.setText(navGlyphs.getOrDefault(page, "") + "   " + page + (count > 0 ? "   (" + count + ")" : ""));
+        });
+    }
+
+    /** Make the window visible and in front (it may be hidden because the app keeps running in the background). */
+    void bringToFront() {
+        Platform.runLater(() -> {
+            if (!stage.isShowing()) stage.show();
+            stage.setIconified(false);
+            stage.toFront();
+            stage.requestFocus();
+        });
+    }
+
+    private final List<Path> queuedSends = new ArrayList<>();
+    private javafx.animation.PauseTransition sendDebounce;
+
+    /**
+     * Files handed over by the file manager's "Send with KitsuneLink". Explorer starts one launch per selected file,
+     * so paths arriving within a moment of each other are gathered into one send.
+     */
+    void queueSend(List<Path> paths) {
+        Platform.runLater(() -> {
+            queuedSends.addAll(paths);
+            if (sendDebounce == null) {
+                sendDebounce = new javafx.animation.PauseTransition(javafx.util.Duration.millis(1200));
+                sendDebounce.setOnFinished(e -> {
+                    List<Path> batch = new ArrayList<>(queuedSends);
+                    queuedSends.clear();
+                    if (batch.isEmpty()) return;
+                    bringToFront();
+                    devices.sendPathsPickDevice(batch);
+                });
+            }
+            sendDebounce.playFromStart();
+        });
+    }
+
+    /** A command from another launch of the app or from the engine's tray menu (see lt.UiLink). */
+    void handleUiCommand(String command) {
+        if (command.equals("SHOW")) bringToFront();
+        else if (command.equals("QUIT")) Platform.runLater(() -> { stopPolling(); Platform.exit(); });
+        else if (command.startsWith("SEND ")) queueSend(lt.UiLink.decodeSend(command));
+    }
+
+
+    // ---- right-click "Send with KitsuneLink" ----
+    private static java.util.prefs.Preferences prefs() { return java.util.prefs.Preferences.userNodeForPackage(MainWindow.class); }
+    private static String launcherPath() { return System.getProperty("jpackage.app-path"); }
+
+    /** Only the installed app has a launcher the file manager can call. */
+    boolean contextMenuAvailable() { return launcherPath() != null && new lt.ContextMenu().supported(); }
+
+    /** The first time the installed app runs, add the right-click entry (it can be removed in Settings). */
+    void installContextMenuFirstRun() {
+        if (!contextMenuAvailable() || prefs().getBoolean("contextMenuOffered", false)) return;
+        prefs().putBoolean("contextMenuOffered", true);
+        async(() -> new lt.ContextMenu().install(Path.of(launcherPath())),
+                msg -> setStatus("Right-click menu: " + msg + ". You can turn this off in Settings."),
+                ex -> setStatus("Could not add the right-click menu: " + shortError(ex)));
+    }
+
+    void queryContextMenu(Consumer<Boolean> result) {
+        async(() -> new lt.ContextMenu().isInstalled(), result, ex -> result.accept(false));
+    }
+
+    void setContextMenu(boolean on, Consumer<Boolean> done) {
+        async(() -> {
+            lt.ContextMenu menu = new lt.ContextMenu();
+            if (on) menu.install(Path.of(launcherPath())); else menu.remove();
+            return menu.isInstalled();
+        }, installed -> { setStatus(installed ? "Added \"Send with KitsuneLink\" to the right-click menu" : "Removed it from the right-click menu"); done.accept(installed); },
+                ex -> { setStatus("Right-click menu: " + shortError(ex)); queryContextMenu(done); });
+    }
+
     public void quitCompletely() {
         async(() -> client.post("/api/shutdown", Map.of()), result -> {
             stopPolling();
@@ -277,6 +363,7 @@ public final class MainWindow {
                     clipboard.onState(state);
                     shares.onState(state);
                     sync.onState(state);
+                    phone.onState(state);
                     settings.onState(state);
                     history.onState(state);
                     diagnostics.onState(state);

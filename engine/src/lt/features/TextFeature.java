@@ -90,6 +90,12 @@ public final class TextFeature implements Feature {
         }
     }
 
+    /** Text that arrived through the phone page (not over the secure channel). */
+    public void receiveLocal(String sourceName, String text) {
+        if (text == null || text.isEmpty() || text.length() > MAX_CHARS) return;
+        add(new Msg("in", "phone", Config.cleanName(sourceName, "Phone"), text));
+    }
+
     // ---- another device sends us text ----
     private void opText(Engine.Session s, Map<String, Object> req) throws java.io.IOException {
         if (!e.cfg.peerPermission(s.ch.peerId, "allowClipboard")) {

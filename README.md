@@ -39,12 +39,12 @@ JavaFX 21 is used so the application remains compatible with Java 17. No Python 
 KitsuneLink is distributed as a native installer for each desktop platform:
 
 - **Windows:** `KitsuneLink-<version>.exe` — run the installer and follow the prompts.
-- **Linux (Debian, Ubuntu, Linux Mint and derivatives):** `kitsunelink_<version>_amd64.deb` — install with `sudo apt install ./kitsunelink_1.0.1_amd64.deb` (or open it with your software installer).
+- **Linux (Debian, Ubuntu, Linux Mint and derivatives):** `kitsunelink_<version>_amd64.deb` — install with `sudo apt install ./kitsunelink_1.1.0_amd64.deb` (or open it with your software installer).
 - **macOS:** `KitsuneLink-<version>.dmg` — open the disk image and move KitsuneLink into Applications.
 
 Installers bundle a private Java runtime, so end users do not need to install Java or Maven separately. Linux `.deb` packages are built for the runner architecture (currently x86-64). Windows and macOS installers are built on their respective operating systems; packages are not cross-compiled.
 
-When a version tag such as `v1.0.1` is pushed, GitHub Actions builds all three platform installers and attaches them to that GitHub Release. Before a release is published, successful workflow artifacts can be downloaded from the workflow run's **Artifacts** section. Checksums are included alongside the installer files.
+When a version tag such as `v1.1.0` is pushed, GitHub Actions builds all three platform installers and attaches them to that GitHub Release. Before a release is published, successful workflow artifacts can be downloaded from the workflow run's **Artifacts** section. Checksums are included alongside the installer files.
 
 For maintainers, run `scripts\package-native.bat exe` on Windows, `bash scripts/package-native.sh deb` on Debian/Ubuntu, or `bash scripts/package-native.sh dmg` on macOS. Building installers requires JDK 21 with `jpackage`, Maven 3.9+, and the platform packaging prerequisites (WiX on Windows; `dpkg-deb` for Debian packages). See `docs/PACKAGING.md` for details.
 
@@ -325,3 +325,11 @@ The JavaFX client includes coordinated light and dark themes, with a System appe
 M17 begins the background-engine lifecycle transition. The desktop launches the engine without stdin-watch shutdown, and closing the window can hide the UI while preserving the engine. Settings includes a default-on background preference and an explicit authenticated quit action. The engine's existing authenticated `/api/shutdown` route is used for complete shutdown. Status recovery now reports retrying and clears on a successful poll.
 
 The Black theme and custom accent colour are documented in Settings; Diagnostics is available with Ctrl+0. See [docs/M17_BACKGROUND_ENGINE.md](docs/M17_BACKGROUND_ENGINE.md) for the implemented scope and outstanding work.
+
+### M18 — 1.1.0 reliability, right-click Send and phone page
+
+- **One window only.** Starting KitsuneLink a second time brings the existing window forward instead of opening another (a file lock plus a token-protected local channel, `lt.UiLink`).
+- **Tray menu.** "Open KitsuneLink" brings the window back after it was closed to the background, and Quit now also closes the window. Double-clicking the tray icon opens the window.
+- **Incoming-transfer prompts** are shown one at a time, no longer jump to another tab, show a count on the Transfers entry, and close by themselves if the sender gives up.
+- **Right-click "Send with KitsuneLink".** The installed app adds it for the current user on first run (Windows: registry entries under HKCU, shown under "Show more options" on Windows 11; Linux: "Open With" plus Nautilus, Nemo, Caja and Dolphin entries when those are present). It can be turned off in Settings. Selecting several files gathers them into one send.
+- **Phone page.** The new Phone tab shows a QR code that opens a web page on a phone on the same Wi-Fi to send files and text to this PC, and download files you put in the "to phone" folder. Off until started; one-time 10-minute code, per-phone session cookie, local-network addresses only, stops after 30 idle minutes.

@@ -41,16 +41,16 @@ import java.util.prefs.Preferences;
 final class DesktopTabs {
     private DesktopTabs() {}
 
-    private static Label sectionTitle(String value) {
+    static Label sectionTitle(String value) {
         Label l = new Label(value); l.getStyleClass().add("section-title"); return l;
     }
-    private static Label muted(String value) {
+    static Label muted(String value) {
         Label l = new Label(value); l.getStyleClass().add("muted"); l.setWrapText(true); return l;
     }
-    private static Button button(String label, Runnable action) {
+    static Button button(String label, Runnable action) {
         Button b = new Button(label); b.setOnAction(e -> action.run()); return b;
     }
-    private static HBox buttonRow(Node... nodes) {
+    static HBox buttonRow(Node... nodes) {
         HBox row = new HBox(9, nodes); row.setAlignment(Pos.CENTER_LEFT); return row;
     }
     private static VBox page(Node... nodes) {
@@ -62,7 +62,7 @@ final class DesktopTabs {
         c.setCellValueFactory(data -> new ReadOnlyStringWrapper(value.apply(data.getValue())));
         c.setPrefWidth(width); return c;
     }
-    private static Map<String, Object> body(Object... pairs) {
+    static Map<String, Object> body(Object... pairs) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (int i = 0; i + 1 < pairs.length; i += 2) result.put(String.valueOf(pairs[i]), pairs[i + 1]);
         return result;
@@ -657,9 +657,31 @@ final class DesktopTabs {
         }
 
         Map<String, Object> selectedPeer() { return table.getSelectionModel().getSelectedItem(); }
+        /** Used by the file manager's "Send with KitsuneLink": ask which online device to send to. */
+        void sendPathsPickDevice(List<Path> paths) {
+            if (paths == null || paths.isEmpty()) return;
+            Map<String, Object> st = win.latestState();
+            List<Map<String, Object>> online = UiSupport.maps(st == null ? null : st.get("peers")).stream()
+                    .filter(p -> UiSupport.bool(p, "online") && !UiSupport.bool(p, "blocked")).toList();
+            if (online.isEmpty()) { UiSupport.info(win.stage(), "Send with KitsuneLink", "No other devices are online right now. Make sure the other PC is running KitsuneLink on the same network."); return; }
+            Map<String, Object> peer = online.get(0);
+            if (online.size() > 1) {
+                List<String> labels = online.stream().map(p -> UiSupport.str(p, "displayName", UiSupport.str(p, "name"))).toList();
+                ChoiceDialog<String> dialog = new ChoiceDialog<>(labels.get(0), labels);
+                dialog.initOwner(win.stage()); dialog.setTitle("Send with KitsuneLink");
+                dialog.setHeaderText("Send " + paths.size() + (paths.size() == 1 ? " item" : " items") + " to which device?");
+                Optional<String> chosen = dialog.showAndWait();
+                if (chosen.isEmpty()) return;
+                peer = online.get(labels.indexOf(chosen.get()));
+            }
+            sendPathsTo(peer, paths);
+        }
         boolean sendPaths(List<Path> paths) {
             Map<String, Object> peer = selectedPeer();
             if (peer == null) { UiSupport.info(win.stage(), "Send files", "Select a device in the Devices tab first."); win.showTab("Devices"); return false; }
+            return sendPathsTo(peer, paths);
+        }
+        private boolean sendPathsTo(Map<String, Object> peer, List<Path> paths) {
             if (paths == null || paths.isEmpty()) return false;
             if (!UiSupport.bool(peer, "hasCode")) {
                 String entered = promptCode(peer);
@@ -857,6 +879,10 @@ final class DesktopTabs {
         private final MainWindow win;
         private final TableView<Map<String, Object>> table = new TableView<>();
         private final Set<String> asked = new HashSet<>();
+        private final ArrayDeque<Map<String, Object>> pending = new ArrayDeque<>();
+        private Alert current;
+        private String currentId;
+        private boolean currentExpired;
         private String ids = "";
         private String downloadDir = "";
         TransfersTab(MainWindow win) {
@@ -886,10 +912,18 @@ final class DesktopTabs {
         void onState(Map<String, Object> state) {
             Map<String, Object> me = (Map<String, Object>) state.getOrDefault("self", Map.of());
             downloadDir = UiSupport.str(me, "downloadDir");
-            for (Map<String, Object> inc : UiSupport.maps(state.get("incoming"))) {
+            List<Map<String, Object>> incoming = UiSupport.maps(state.get("incoming"));
+            Set<String> live = new HashSet<>();
+            for (Map<String, Object> inc : incoming) {
                 String id = UiSupport.str(inc, "id");
-                if (asked.add(id)) Platform.runLater(() -> prompt(inc));
+                live.add(id);
+                if (asked.add(id)) pending.addLast(inc);
             }
+            pending.removeIf(inc -> !live.contains(UiSupport.str(inc, "id"))); // expired or decided elsewhere
+            asked.retainAll(live);
+            if (current != null && !live.contains(currentId)) { currentExpired = true; current.close(); }
+            win.setBadge("Transfers", pending.size() + (current != null && !currentExpired ? 1 : 0));
+            if (!pending.isEmpty() && current == null) Platform.runLater(this::showNextPrompt);
             List<Map<String, Object>> transfers = new ArrayList<>(UiSupport.maps(state.get("transfers")));
             Collections.reverse(transfers);
             String next = transfers.stream().map(t -> UiSupport.str(t, "id")).reduce("", (a, b) -> a + ";" + b);
@@ -899,8 +933,22 @@ final class DesktopTabs {
             if (keep != null) transfers.stream().filter(t -> keep.equals(UiSupport.str(t, "id"))).findFirst().ifPresent(table.getSelectionModel()::select);
         }
         private String selectedId() { Map<String, Object> m = table.getSelectionModel().getSelectedItem(); return m == null ? null : UiSupport.str(m, "id"); }
+        /** Shows one incoming-transfer question at a time; never switches tabs. */
+        private void showNextPrompt() {
+            if (current != null) return;
+            Map<String, Object> inc = pending.pollFirst();
+            if (inc == null) return;
+            win.setBadge("Transfers", pending.size() + 1);
+            win.bringToFront();
+            try {
+                prompt(inc);
+            } finally {
+                current = null; currentId = null; currentExpired = false;
+                win.setBadge("Transfers", pending.size());
+                if (!pending.isEmpty()) Platform.runLater(this::showNextPrompt);
+            }
+        }
         private void prompt(Map<String, Object> inc) {
-            win.showTab("Transfers");
             String peer = UiSupport.str(inc, "peerName");
             StringBuilder text = new StringBuilder(peer + " (" + UiSupport.str(inc, "host") + ") wants to send you:\n\n")
                     .append(UiSupport.str(inc, "label")).append("\n")
@@ -913,7 +961,9 @@ final class DesktopTabs {
             ButtonType accept = new ButtonType("Accept", ButtonBar.ButtonData.YES);
             ButtonType decline = new ButtonType("Decline", ButtonBar.ButtonData.NO);
             alert.getButtonTypes().setAll(accept, decline);
+            current = alert; currentId = UiSupport.str(inc, "id"); currentExpired = false;
             boolean want = alert.showAndWait().orElse(decline) == accept;
+            if (currentExpired) return; // the request ended while the question was open
             win.async(() -> win.client.post("/api/incoming/decide", body("id", UiSupport.str(inc, "id"), "accept", want)),
                     r -> win.pollNow(), ex -> win.setStatus(MainWindow.shortError(ex)));
         }
@@ -1416,6 +1466,16 @@ final class DesktopTabs {
             form.addRow(9, new Label("Background operation"), keepRunning);
             keepRunning.setSelected(win.keepRunningInBackground());
             keepRunning.selectedProperty().addListener((o, a, b) -> win.setKeepRunningInBackground(b));
+            CheckBox rightClick = new CheckBox("Show \"Send with KitsuneLink\" in the file manager's right-click menu");
+            if (win.contextMenuAvailable()) {
+                rightClick.setDisable(true);
+                win.queryContextMenu(installed -> { rightClick.setSelected(installed); rightClick.setDisable(false); });
+                rightClick.setOnAction(e -> { rightClick.setDisable(true); win.setContextMenu(rightClick.isSelected(), now -> { rightClick.setSelected(now); rightClick.setDisable(false); }); });
+            } else {
+                rightClick.setDisable(true);
+                rightClick.setTooltip(new Tooltip("Available in the installed app (not when running from source)"));
+            }
+            form.addRow(10, new Label("Right-click menu"), rightClick);
             Button quit = button("Quit KitsuneLink completely", win::quitCompletely);
             VBox note = new VBox(5, sectionTitle("Security"), muted("Encryption protects files while they travel across Wi-Fi. A transfer is encrypted if either device has encryption enabled. Turning it off may be slightly faster, but files are readable to anyone who can observe the network."));
             HBox actions = buttonRow(button("Save settings", this::save), button("Undo changes", this::reload));

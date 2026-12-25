@@ -20,7 +20,7 @@ import java.util.function.Supplier;
 
 /** The core: holds settings, known devices, and the plug-in points features hook into. */
 public final class Engine {
-    public static final String VERSION = "1.0.1";
+    public static final String VERSION = "1.1.0";
     private final long startedAtMillis = System.currentTimeMillis();
 
     // ---------- plug-in point types ----------

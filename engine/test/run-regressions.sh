@@ -26,6 +26,9 @@ for test in \
   DeviceIdentityRegression \
   PeerPermissionRegression \
   ShareAllowlistRegression \
+  lt.UiLinkRegression \
+  lt.ContextMenuRegression \
+  lt.features.PhoneFeatureRegression \
   lt.features.SyncEndToEndRegression; do
   echo "==> $test"
   java -cp "$OUT" "$test"

@@ -4,6 +4,7 @@ import lt.features.DiscoveryFeature;
 import lt.features.FolderPullFeature;
 import lt.features.HistoryFeature;
 import lt.features.TrayFeature;
+import lt.features.PhoneFeature;
 import lt.features.SyncFeature;
 import lt.features.SharingFeature;
 import lt.features.TextFeature;
@@ -26,7 +27,9 @@ import java.util.*;
  *   --discovery-port N    UDP port used to find devices (default 45454)
  *   --no-discovery        don't broadcast/listen (add devices by IP)
  *   --no-tray             no tray icon (notifications then use the desktop's own notifier if any)
- *   --watch-stdin         exit when standard input closes (the window uses this)
+ *   --watch-stdin         exit when standard input closes (legacy; the window no longer uses this)
+ *   --ui-command PATH     launcher the tray's "Open KitsuneLink" item starts when no window is running
+ *   --phone-port N        port for the optional phone page (default 45460; the page is off until enabled)
  */
 public final class Main {
     public static void main(String[] args) throws Exception {
@@ -47,13 +50,15 @@ public final class Main {
         requiredFeatures.add(new DiscoveryFeature());
         requiredFeatures.add(new TransferFeature());
         requiredFeatures.add(new SharingFeature());
-        requiredFeatures.add(new TextFeature());
+        TextFeature textFeature = new TextFeature();
+        requiredFeatures.add(textFeature);
         requiredFeatures.add(new FolderPullFeature());
         requiredFeatures.add(new SyncFeature());
         requiredFeatures.add(new HistoryFeature());
         // Tray and third-party extensions are optional; core transfer/sync services are not.
         List<Feature> optionalFeatures = new ArrayList<>();
         optionalFeatures.add(new TrayFeature());
+        optionalFeatures.add(new PhoneFeature(textFeature::receiveLocal));
         optionalFeatures.addAll(loadExternalFeatures(home.resolve("features")));
 
         try {

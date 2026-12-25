@@ -4,6 +4,7 @@ import lt.Config;
 import lt.Engine;
 import lt.Feature;
 import lt.Platform;
+import lt.UiLink;
 
 import java.awt.*;
 import java.awt.datatransfer.StringSelection;
@@ -59,6 +60,10 @@ public final class TrayFeature implements Feature {
             menu.add(title);
             menu.addSeparator();
 
+            MenuItem window = new MenuItem("Open KitsuneLink");
+            window.addActionListener(ev -> openWindow());
+            menu.add(window);
+
             MenuItem folder = new MenuItem("Open received files");
             folder.addActionListener(ev -> {
                 try { java.nio.file.Files.createDirectories(e.cfg.downloadDir()); } catch (Exception ignored) { }
@@ -79,13 +84,16 @@ public final class TrayFeature implements Feature {
             if (!e.options.containsKey("watch-stdin")) {
                 menu.addSeparator();
                 MenuItem quit = new MenuItem("Quit KitsuneLink");
-                quit.addActionListener(ev -> System.exit(0));
+                quit.addActionListener(ev -> {
+                    UiLink.send(e.cfg.home, "QUIT"); // close the window too, if it is open
+                    System.exit(0);
+                });
                 menu.add(quit);
             }
 
             icon = new TrayIcon(img, "KitsuneLink", menu);
             icon.setImageAutoSize(true);
-            icon.addActionListener(ev -> Platform.open(e.cfg.downloadDir()));
+            icon.addActionListener(ev -> openWindow());
             SystemTray.getSystemTray().add(icon);
 
             e.notifier = (t, text, error) -> {
@@ -97,6 +105,17 @@ public final class TrayFeature implements Feature {
             Engine.log("Tray icon could not be created (" + t + "); using plain notifications");
             e.notifier = (title, text, error) -> Platform.notifyFallback(title, text);
         }
+    }
+
+    /** Bring the window forward; if it is not running, start it with the launcher the window gave us. */
+    private void openWindow() {
+        if (UiLink.send(e.cfg.home, "SHOW")) return;
+        String launcher = e.options.get("ui-command");
+        if (launcher != null && !launcher.isBlank()) {
+            try { new ProcessBuilder(launcher).inheritIO().start(); return; }
+            catch (Exception ex) { Engine.log("Could not start the window: " + ex); }
+        }
+        Platform.open(e.cfg.downloadDir());
     }
 
     /** A blue rounded square with two arrows, drawn in code so no image files are needed. */

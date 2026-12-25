@@ -96,7 +96,7 @@ public final class EngineProcess {
 
     private static boolean isWindows() { return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win"); }
 
-    private static Path defaultHome() {
+    static Path defaultHome() {
         String env = System.getenv("KITSUNELINK_HOME");
         if (env == null || env.isBlank()) env = System.getenv("LANTRANSFER_HOME"); // legacy environment variable
         return env == null || env.isBlank()
@@ -116,14 +116,26 @@ public final class EngineProcess {
         try {
             Path self = Path.of(EngineProcess.class.getProtectionDomain().getCodeSource().getLocation().toURI());
             if (Files.isRegularFile(self) && self.toString().endsWith(".jar")) {
-                return new ProcessBuilder(java, "-cp", self.toString(), "lt.Main");
+                return withUiCommand(new ProcessBuilder(java, "-cp", self.toString(), "lt.Main"));
             }
         } catch (Exception ignored) { }
         Path jar = findEngineJar();
         if (jar == null) {
             throw new IOException("engine/lantransfer-engine.jar is missing. Build it with engine/build.bat or engine/build.sh first.");
         }
-        return new ProcessBuilder(java, "-jar", jar.toString());
+        return withUiCommand(new ProcessBuilder(java, "-jar", jar.toString()));
+    }
+
+    /** Let the engine's tray menu start this app again when its window is not running (installed apps only). */
+    private static ProcessBuilder withUiCommand(ProcessBuilder pb) {
+        String launcher = System.getProperty("jpackage.app-path");
+        if (launcher != null && !launcher.isBlank()) {
+            List<String> command = new ArrayList<>(pb.command());
+            command.add("--ui-command");
+            command.add(launcher);
+            pb.command(command);
+        }
+        return pb;
     }
 
     private static Path findEngineJar() {
