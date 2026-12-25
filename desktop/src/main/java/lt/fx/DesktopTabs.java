@@ -596,7 +596,7 @@ final class DesktopTabs {
             VBox.setVgrow(table, Priority.ALWAYS);
             emptyHint.setMaxWidth(Double.MAX_VALUE);
             HBox actions = buttonRow(
-                    button("Send files…", this::sendFiles), button("Send folder…", this::sendFolder),
+                    button("Send files…", this::sendFiles), button("Send folder…", this::sendFolder), button("Send to all paired…", this::sendToAll),
                     button("Enter pairing code…", this::enterCode), button("Device profile…", this::editProfile), button("Activity…", this::showActivity),
                     button("Add by IP…", this::addByIp), button("Revoke access", this::revoke), button("Forget", this::forget));
             Label tip = muted("Tip: select a device, then drag files or folders onto the window to send them.");
@@ -694,6 +694,26 @@ final class DesktopTabs {
             sendNow(peer, paths);
             return true;
         }
+        private void sendToAll() {
+            List<Path> paths = UiSupport.chooseFiles(win.stage(), "Choose files to send to all paired devices");
+            if (paths.isEmpty()) return;
+            List<Map<String, Object>> targets = peers.stream()
+                    .filter(p -> UiSupport.bool(p, "online") && UiSupport.bool(p, "hasCode") && !UiSupport.bool(p, "blocked")).toList();
+            if (targets.isEmpty()) {
+                UiSupport.info(win.stage(), "Send to all", "No paired devices are online. Pair devices and make sure KitsuneLink is running on them.");
+                return;
+            }
+            if (!UiSupport.confirm(win.stage(), "Send to all paired devices",
+                    "Send " + paths.size() + (paths.size() == 1 ? " item" : " items") + " to " + targets.size() + " online paired devices? This creates a separate transfer for each device."))
+                return;
+            List<String> values = paths.stream().map(p -> p.toAbsolutePath().toString()).toList();
+            win.async(() -> win.client.post("/api/send/all", body("paths", values)),
+                    result -> {
+                        win.setStatus("Queued for " + UiSupport.num(result, "queued") + " paired devices");
+                        win.showTab("Transfers"); win.pollNow();
+                    }, ex -> UiSupport.warn(win.stage(), "Send to all", MainWindow.shortError(ex)));
+        }
+
         private void sendFiles() {
             Map<String, Object> peer = requirePeer(); if (peer == null) return;
             List<Path> paths = UiSupport.chooseFiles(win.stage(), "Choose files to send to " + UiSupport.str(peer, "name"));
