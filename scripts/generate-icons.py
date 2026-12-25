@@ -39,6 +39,10 @@ def put(canvas, size, x, y, color):
         canvas[i:i+4] = bytes(color)
 
 def ellipse(canvas, size, cx, cy, rx, ry, color):
+    # Tiny 16px/32px variants round narrow artwork radii to zero; keep
+    # one-pixel radii so the same vector artwork remains valid at every size.
+    rx = max(1, rx)
+    ry = max(1, ry)
     for y in range(max(0, cy-ry), min(size, cy+ry+1)):
         yy = ((y-cy)/ry)**2
         for x in range(max(0, cx-rx), min(size, cx+rx+1)):
