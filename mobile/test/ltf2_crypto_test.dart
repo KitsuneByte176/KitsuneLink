@@ -13,6 +13,8 @@ void main() {
       final b = await Ltf2Crypto.deriveCodeKey('abcdefghij');
       expect(a, hasLength(32));
       expect(a, b);
+      expect(a.map((v) => v.toRadixString(16).padLeft(2, '0')).join(),
+          '88320707a7c66b6155d67eba165d6e94a14bfdca060a86ee8242a12637f670f4');
     });
 
     test('signs and verifies the exact transcript bytes', () async {
@@ -38,6 +40,21 @@ void main() {
       final encoded = Ltf2Crypto.x25519X509(raw);
       expect(encoded, hasLength(44));
       expect(Ltf2Crypto.x25519RawFromX509(encoded), raw);
+    });
+
+    test('derives distinct client-to-server and server-to-client keys', () async {
+      final codeKey = List<int>.generate(32, (i) => i);
+      final shared = List<int>.generate(32, (i) => 255 - i);
+      final transcript = List<int>.generate(32, (i) => i * 3);
+      final c2s = await Ltf2Crypto.deriveDirectionKey(
+        codeKey: codeKey, sharedSecret: shared, transcriptHash: transcript, direction: 'c2s',
+      );
+      final s2c = await Ltf2Crypto.deriveDirectionKey(
+        codeKey: codeKey, sharedSecret: shared, transcriptHash: transcript, direction: 's2c',
+      );
+      expect(c2s, hasLength(32));
+      expect(s2c, hasLength(32));
+      expect(c2s, isNot(s2c));
     });
 
     test('AES-GCM uses counter nonces and rejects tampering', () async {
