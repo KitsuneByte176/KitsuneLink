@@ -12,6 +12,7 @@ for test in \
   lt.features.TransferResumeRegression \
   lt.features.TransferResumePersistenceRegression \
   lt.features.ReceiveOrganizationRegression \
+  lt.features.DuplicateDetectionRegression \
   lt.features.SharingPaginationRegression \
   lt.features.SendQueueRegression \
   lt.features.TransferProtocolLimitsRegression \
