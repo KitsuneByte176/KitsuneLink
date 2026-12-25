@@ -6,8 +6,10 @@ This is the native Android/iOS application workspace. It is a first-party Flutte
 
 M0 foundation only:
 - Flutter application shell.
+- Passive discovery of desktop KitsuneLink broadcasts on UDP 45454, with malformed-packet and metadata-bound tests.
+- Stable mobile device ID and Ed25519 seed stored as a single record using Android encrypted secure storage / iOS Keychain through `flutter_secure_storage`.
 - Source-verified LTF2 constants and regression tests.
-- No network discovery, pairing, identity storage, encryption, or file transfer is enabled yet.
+- Secure LTF2 handshake, peer-key approval/pinning, encrypted session frames, transfers, and file access are not enabled yet.
 
 Do not use this scaffold to connect to untrusted devices. The UI deliberately does not expose a connect action until protocol interoperability is implemented and tested.
 
