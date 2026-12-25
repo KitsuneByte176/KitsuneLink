@@ -7,6 +7,10 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "desktop" / "target" / "branding"
 OUT.mkdir(parents=True, exist_ok=True)
+MOBILE_ASSETS = ROOT / "mobile" / "assets"
+MOBILE_ASSETS.mkdir(parents=True, exist_ok=True)
+DESKTOP_RESOURCES = ROOT / "desktop" / "src" / "main" / "resources" / "lt" / "fx"
+DESKTOP_RESOURCES.mkdir(parents=True, exist_ok=True)
 
 def inside_round_rect(x, y, size, radius):
     cx = min(max(x, radius), size - radius - 1)
@@ -78,6 +82,8 @@ def encode_png(w, h, rgba):
 sizes=[16,32,48,64,128,256,512,1024]
 pngs={s:make_png(s) for s in sizes}
 (OUT/"KitsuneLink.png").write_bytes(pngs[1024])
+(MOBILE_ASSETS/"kitsunelink.png").write_bytes(pngs[1024])
+(DESKTOP_RESOURCES/"kitsunelink.png").write_bytes(pngs[1024])
 entries=[]
 for s in [16,32,48,64,128,256]:
     data=pngs[s]
