@@ -41,7 +41,7 @@ JavaFX 21 is used so the application remains compatible with Java 17. No Python 
 
 ## Download and install
 
-KitsuneLink is distributed as a native installer for each desktop platform. The branded download page is `docs/download.html` (publish the `docs/` folder with GitHub Pages to make it public):
+KitsuneLink is distributed as a native installer for each desktop platform. The branded download page is [KitsuneLink Downloads](https://kitsunebyte176.github.io/KitsuneLink/) (published from `docs/` by the GitHub Pages workflow):
 
 - **Windows:** `KitsuneLink-Setup-<version>.exe` — run the installer and follow the prompts.
 - **Linux (Debian, Ubuntu, Linux Mint and derivatives):** `KitsuneLink-<version>-amd64.deb` — install with `sudo apt install ./KitsuneLink-1.1.0-amd64.deb` (or open it with your software installer).
