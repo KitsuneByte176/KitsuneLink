@@ -342,7 +342,7 @@ public final class Engine {
                 "id", p.id, "name", p.name, "displayName", alias.isBlank() ? p.name : alias,
                 "host", p.host, "port", p.port, "platform", p.platform, "online", peers.online(p),
                 "lastSeen", p.lastSeen, "hasCode", cfg.peerCode(p.id) != null, "blocked", cfg.peerBlocked(p.id), "manual", p.manual,
-                "alias", alias, "group", profile.getOrDefault("group", ""),
+                "alias", alias, "group", profile.getOrDefault("group", ""), "icon", profile.getOrDefault("icon", "💻"),
                 "favorite", profile.getOrDefault("favorite", false),
                 "autoAccept", profile.getOrDefault("autoAccept", false),
                 "allowReceive", profile.getOrDefault("allowReceive", true),
@@ -586,6 +586,9 @@ public final class Engine {
             String group = Json.str(r.body, "group", "");
             if (alias.length() > 64 || group.length() > 48)
                 throw new ApiError(400, "Device alias or group is too long");
+            String icon = Json.str(r.body, "icon", "");
+            if (!Set.of("", "💻","🖥️","📱","💼","🏠","🦊","🖥","🎮","📦","✨").contains(icon))
+                throw new ApiError(400, "Choose a supported device icon");
             boolean allowReceive = Json.bool(r.body, "allowReceive", true);
             boolean allowBrowse = Json.bool(r.body, "allowBrowse", true);
             boolean allowDownload = Json.bool(r.body, "allowDownload", allowBrowse);
@@ -595,7 +598,7 @@ public final class Engine {
             boolean autoAccept = Json.bool(r.body, "autoAccept", false);
             if (autoAccept && (!allowReceive || cfg.peerCode(id) == null))
                 throw new ApiError(409, "Pair the device and allow incoming transfers before enabling automatic acceptance");
-            cfg.updatePeerProfile(id, alias, group, Json.bool(r.body, "favorite", false), autoAccept);
+            cfg.updatePeerProfile(id, alias, group, Json.bool(r.body, "favorite", false), autoAccept, icon);
             cfg.updatePeerPermissions(id, allowReceive, allowBrowse, allowDownload, allowUpload, allowClipboard, allowSyncDelete);
             return peerInfo(peers.get(id));
         });
