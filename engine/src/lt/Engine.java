@@ -260,6 +260,10 @@ public final class Engine {
                     ch.close();
                     throw new IOException(confirmationError);
                 }
+                if (confirmationError.startsWith("The one-time pairing code")) {
+                    ch.close();
+                    throw new ApiError(409, confirmationError);
+                }
                 String permanentCode = Json.str(confirmation, "permanentCode", "");
                 cfg.completePeerPairing(peerId, Json.bool(confirmation, "ok", false) ? permanentCode : null);
                 SecureChannel.forgetCode(code);
@@ -267,6 +271,9 @@ public final class Engine {
             p.failed = false;
             if (p.manual) p.lastSeen = System.currentTimeMillis();
             return ch;
+        } catch (ApiError e) {
+            closeQuietly(s);
+            throw e;
         } catch (SecureChannel.AuthException e) {
             closeQuietly(s);
             throw new ApiError(401, "Wrong pairing code for " + p.name + ". Check the code shown on that device.");
