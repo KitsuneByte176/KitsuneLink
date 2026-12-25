@@ -43,7 +43,7 @@ public final class PhoneFeature implements Feature {
         final String id, ip, name;
         final long size;
         final Path part;
-        long received, touched;
+        volatile long received, touched;
         ResumableUpload(String id, String ip, String name, long size, Path part) {
             this.id=id; this.ip=ip; this.name=name; this.size=size; this.part=part;
             this.touched=System.currentTimeMillis();
@@ -541,11 +541,9 @@ public final class PhoneFeature implements Feature {
         long cutoff=System.currentTimeMillis()-UPLOAD_TTL_MS;
         boolean changed = false;
         for (ResumableUpload u : resumableUploads.values()) {
-            synchronized (u) {
-                if (u.touched < cutoff && resumableUploads.remove(u.id, u)) {
-                    try { Files.deleteIfExists(u.part); } catch (IOException ignored) { }
-                    changed = true;
-                }
+            if (u.touched < cutoff && resumableUploads.remove(u.id, u)) {
+                try { Files.deleteIfExists(u.part); } catch (IOException ignored) { }
+                changed = true;
             }
         }
         if (changed) try { persistResumableUploads(); }
