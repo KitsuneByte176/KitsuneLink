@@ -11,6 +11,7 @@ for test in \
   lt.features.PathSafeSymlinkRegression \
   lt.features.TransferResumeRegression \
   lt.features.TransferResumePersistenceRegression \
+  lt.features.ReceiveOrganizationRegression \
   lt.features.SharingPaginationRegression \
   lt.features.SendQueueRegression \
   lt.features.TransferProtocolLimitsRegression \
