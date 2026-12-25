@@ -1366,7 +1366,7 @@ final class DesktopTabs {
         void onState(Map<String, Object> state) {
             knownPeers = UiSupport.maps(state.get("peers"));
             List<Map<String, Object>> shares = UiSupport.maps(state.get("shares"));
-            String next = shares.stream().map(s -> UiSupport.str(s, "name") + "|" + UiSupport.str(s, "path") + "|" + UiSupport.bool(s, "exists") + "|" + UiSupport.num(s, "expiresAt") + "|" + String.valueOf(s.getOrDefault("allowedPeers", List.of()))).reduce("", (a, b) -> a + ";" + b);
+            String next = shares.stream().map(s -> UiSupport.str(s, "name") + "|" + UiSupport.str(s, "path") + "|" + UiSupport.bool(s, "exists") + "|" + UiSupport.num(s, "expiresAt") + "|" + UiSupport.bool(s, "expired") + "|" + String.valueOf(s.getOrDefault("allowedPeers", List.of()))).reduce("", (a, b) -> a + ";" + b);
             if (!next.equals(signature)) {
                 String keep = list.getSelectionModel().getSelectedItem() == null ? null : UiSupport.str(list.getSelectionModel().getSelectedItem(), "name");
                 signature = next; list.getItems().setAll(shares);
