@@ -124,7 +124,7 @@ public final class Server {
                             }
                             String reservedFor = engine.cfg.oneTimeCodeReservedBy();
                             if (reservedFor != null && !reservedFor.equals(ch.peerId)) {
-                                Engine.log("Rejected one-time pairing code already reserved for another device");
+                                ch.sendJson(Json.map("ok", false, "error", "The one-time pairing code is already reserved for another device."));
                                 ch.close();
                                 return;
                             }
