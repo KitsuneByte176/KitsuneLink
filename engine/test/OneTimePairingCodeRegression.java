@@ -19,8 +19,12 @@ public final class OneTimePairingCodeRegression {
             Config restarted = new Config(home);
             check(restarted.oneTimeCode().equals(temporary), "temporary code survives engine restart until expiry");
             check(restarted.code().equals(persistent), "generating temporary code does not rotate persistent code");
-            check(restarted.consumeOneTimeCode(temporary), "first authenticated use consumes code");
-            check(!restarted.consumeOneTimeCode(temporary), "second use is rejected");
+            check(restarted.reserveOneTimeCode(temporary, "peer-a"), "first authenticated peer reserves code");
+            check("peer-a".equals(restarted.oneTimeCodeReservedBy()), "reservation survives restart");
+            check(!restarted.reserveOneTimeCode(temporary, "peer-b"), "another peer cannot claim reserved code");
+            check(!restarted.consumeOneTimeCode(temporary, "peer-b"), "another peer cannot consume reserved code");
+            check(restarted.consumeOneTimeCode(temporary, "peer-a"), "reserved peer consumes code on confirmation");
+            check(!restarted.consumeOneTimeCode(temporary, "peer-a"), "second use is rejected");
             check(restarted.oneTimeCode() == null, "consumed code is no longer available");
             check(restarted.code().equals(persistent), "persistent device code remains unchanged");
 
