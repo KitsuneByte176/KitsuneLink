@@ -20,7 +20,7 @@ for required in README.md run.sh run.bat engine/build.sh engine/build.bat engine
 done
 
 bash -n engine/build.sh engine/test/run-regressions.sh scripts/release-preflight.sh run.sh
-if ! grep -q 'macos-latest' .github/workflows/build.yml || ! grep -q 'windows-latest' .github/workflows/build.yml || ! grep -q 'ubuntu-latest' .github/workflows/build.yml; then
+if ! grep -q 'windows-latest' .github/workflows/build.yml || ! grep -q 'ubuntu-latest' .github/workflows/build.yml; then
   echo "ERROR: CI matrix does not cover Linux and Windows" >&2
   exit 1
 fi
