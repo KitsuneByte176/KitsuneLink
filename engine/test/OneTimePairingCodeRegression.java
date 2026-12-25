@@ -41,7 +41,7 @@ public final class OneTimePairingCodeRegression {
             Files.writeString(home.resolve("config.json"), Json.write(persisted));
             Config expired = new Config(home);
             check(expired.oneTimeCode() == null, "expired code is rejected after restart");
-            check(!expired.consumeOneTimeCode(expiring), "expired code cannot be consumed");
+            check(!expired.consumeOneTimeCode(expiring, null), "expired code cannot be consumed");
             System.out.println("OneTimePairingCodeRegression: PASS");
         } finally {
             try (var walk = Files.walk(home)) {
