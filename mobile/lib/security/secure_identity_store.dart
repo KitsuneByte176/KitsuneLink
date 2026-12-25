@@ -99,7 +99,54 @@ class SecureIdentityStore {
     return true;
   }
 
-  Future<void> forgetPeer(String peerId) => _store.delete(_pinKey(peerId));
+  String _codeKey(String peerId) {
+    if (!RegExp(r'^[A-Za-z0-9._:-]{1,100}
+
+  static bool _startsWith(List<int> bytes, List<int> prefix) {
+    if (bytes.length < prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (bytes[i] != prefix[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _constantTimeEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var difference = 0;
+    for (var i = 0; i < a.length; i++) {
+      difference |= a[i] ^ b[i];
+    }
+    return difference == 0;
+  }
+}
+).hasMatch(peerId)) {
+      throw ArgumentError.value(peerId, 'peerId', 'Invalid peer ID');
+    }
+    return 'kitsunelink.peer-code.v1.$peerId';
+  }
+
+  Future<String?> readPeerCode(String peerId) async {
+    final code = await _store.read(_codeKey(peerId));
+    if (code == null) return null;
+    final normalized = code.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+    if (normalized.length != 10) {
+      throw StateError('Stored pairing credential is invalid; refusing to use it.');
+    }
+    return normalized;
+  }
+
+  Future<void> savePeerCode(String peerId, String code) async {
+    final normalized = code.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+    if (normalized.length != 10) {
+      throw ArgumentError.value(code, 'code', 'Expected a 10-character KitsuneLink pairing code');
+    }
+    await _store.write(_codeKey(peerId), normalized);
+  }
+
+  Future<void> forgetPeer(String peerId) async {
+    await _store.delete(_pinKey(peerId));
+    await _store.delete(_codeKey(peerId));
+  }
 
   static bool _startsWith(List<int> bytes, List<int> prefix) {
     if (bytes.length < prefix.length) return false;
