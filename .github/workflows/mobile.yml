@@ -66,6 +66,10 @@ jobs:
       - name: Generate iOS platform project
         working-directory: mobile
         run: flutter create . --platforms=ios --project-name kitsunelink_mobile
+      - name: Declare local-network privacy purpose
+        working-directory: mobile
+        run: |
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string KitsuneLink discovers your paired computers on your local network." ios/Runner/Info.plist
       - name: Resolve packages
         working-directory: mobile
         run: flutter pub get
