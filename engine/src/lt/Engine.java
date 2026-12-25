@@ -255,6 +255,11 @@ public final class Engine {
             if (cfg.peerPairingConfirmationPending(peerId)) {
                 ch.sendJson(Json.map("op", "pairing.confirm"));
                 Map<String, Object> confirmation = ch.recvJson();
+                String confirmationError = Json.str(confirmation, "error", "");
+                if (confirmationError.startsWith("One-time pairing requires encryption")) {
+                    ch.close();
+                    throw new IOException(confirmationError);
+                }
                 String permanentCode = Json.str(confirmation, "permanentCode", "");
                 cfg.completePeerPairing(peerId, Json.bool(confirmation, "ok", false) ? permanentCode : null);
                 SecureChannel.forgetCode(code);
