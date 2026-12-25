@@ -281,6 +281,10 @@ public final class Engine {
                 "maxConcurrent", cfg.maxConcurrent(),
                 "downloadDir", cfg.downloadDir().toString(),
                 "receiveOrganization", cfg.receiveOrganization(),
+                "bandwidthScheduleEnabled", cfg.bandwidthScheduleEnabled(),
+                "bandwidthScheduleStart", cfg.bandwidthScheduleStart(),
+                "bandwidthScheduleEnd", cfg.bandwidthScheduleEnd(),
+                "bandwidthScheduleLimitKB", cfg.bandwidthScheduleLimitKB(),
                 "tcpPort", tcpPort,
                 "discoveryPort", discoveryPort,
                 "version", VERSION);
@@ -414,6 +418,14 @@ public final class Engine {
             if (r.body.get("receiveOrganization") instanceof String mode) {
                 try { cfg.setReceiveOrganization(mode); }
                 catch (IllegalArgumentException ex) { throw new ApiError(400, ex.getMessage()); }
+            }
+            if (r.body.containsKey("bandwidthScheduleEnabled")) {
+                try {
+                    cfg.setBandwidthSchedule(Json.bool(r.body, "bandwidthScheduleEnabled", false),
+                            Json.str(r.body, "bandwidthScheduleStart", "22:00"),
+                            Json.str(r.body, "bandwidthScheduleEnd", "07:00"),
+                            Json.num(r.body, "bandwidthScheduleLimitKB", 512));
+                } catch (RuntimeException ex) { throw new ApiError(400, "Invalid bandwidth schedule: " + ex.getMessage()); }
             }
             if (r.body.get("downloadDir") instanceof String dir && !dir.isBlank()) {
                 Path p = Paths.get(dir).toAbsolutePath();
