@@ -309,13 +309,15 @@ public final class Engine {
     // ---------- state shown in the window ----------
 
     public Map<String, Object> selfInfo() {
+        String temporaryCode = cfg.oneTimeCode();
+        long temporaryCodeExpiry = cfg.oneTimeCodeExpiresAt();
         return Json.map(
                 "id", cfg.deviceId(),
                 "name", cfg.deviceName(),
                 "identityFingerprint", Config.fingerprint(cfg.deviceKeyPair().getPublic().getEncoded()),
                 "code", Config.formatCode(cfg.code()),
-                "oneTimeCode", cfg.oneTimeCode() == null ? "" : Config.formatCode(cfg.oneTimeCode()),
-                "oneTimeCodeExpiresAt", cfg.oneTimeCodeExpiresAt(),
+                "oneTimeCode", temporaryCode == null || temporaryCodeExpiry == 0 ? "" : Config.formatCode(temporaryCode),
+                "oneTimeCodeExpiresAt", temporaryCodeExpiry,
                 "encryption", cfg.encryption(),
                 "autoAccept", cfg.autoAccept(),
                 "notifications", cfg.notifications(),
