@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+OUT="$(mktemp -d "${TMPDIR:-/tmp}/kitsunelink-regression.XXXXXX")"
+trap 'rm -rf "$OUT"' EXIT
+javac --release 17 -d "$OUT" $(find "$ROOT/engine/src" -name '*.java')
+javac --release 17 -cp "$OUT" -d "$OUT" $(find "$ROOT/engine/test" -name '*.java')
+for test in \
+  PathSafeRegression \
+  lt.features.IncomingConflictRegression \
+  lt.features.PathSafeSymlinkRegression \
+  lt.features.TransferResumeRegression \
+  lt.features.TransferResumePersistenceRegression \
+  lt.features.SharingPaginationRegression \
+  lt.features.SendQueueRegression \
+  lt.features.TransferProtocolLimitsRegression \
+  lt.features.FolderPullPersistenceRegression \
+  lt.features.TransferEndToEndRegression \
+  EngineShutdownRegression \
+  StartupFailurePolicyRegression \
+  RuntimeDiagnosticsHistoryRegression \
+  lt.MainHomeRegression \
+  lt.ConfigRecoveryRegression \
+  lt.ConfigUpgradeRegression \
+  DeviceProfileRegression \
+  DeviceIdentityRegression \
+  PeerPermissionRegression \
+  ShareAllowlistRegression \
+  lt.features.SyncEndToEndRegression; do
+  echo "==> $test"
+  java -cp "$OUT" "$test"
+done

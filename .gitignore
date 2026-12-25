@@ -1,0 +1,9 @@
+*.class
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
+desktop/target/
+engine/build/

@@ -1,0 +1,166 @@
+package lt.net;
+
+import lt.Engine;
+import lt.Json;
+
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.*;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.*;
+
+/** Accepts connections from other devices and hands each request to the registered Ops. */
+public final class Server {
+    private final Engine engine;
+    private ServerSocket ss;
+    private volatile boolean running;
+    // ip -> {failure count, window start}. Slows down people guessing pairing codes.
+    private final ConcurrentHashMap<String, long[]> fails = new ConcurrentHashMap<>();
+    // Track sockets from accept through handshake/session so stop() can unblock socket reads.
+    private final java.util.Set<Socket> activeSockets = ConcurrentHashMap.newKeySet();
+    // Bound unauthenticated and authenticated sessions; never create an unbounded number of threads.
+    private final ThreadPoolExecutor sessions = new ThreadPoolExecutor(
+            8, 16, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32),
+            r -> { Thread t = new Thread(r, "lt-session"); t.setDaemon(true); return t; },
+            new ThreadPoolExecutor.AbortPolicy());
+
+    public Server(Engine engine) { this.engine = engine; }
+
+    public void start(int port) throws IOException {
+        ss = new ServerSocket();
+        ss.setReuseAddress(true);
+        ss.bind(new InetSocketAddress(port));
+        running = true;
+        Thread t = new Thread(this::acceptLoop, "lt-accept");
+        t.setDaemon(true);
+        t.start();
+        Engine.log("Listening for other devices on TCP port " + port);
+    }
+
+    public void stop() {
+        running = false;
+        try { if (ss != null) ss.close(); } catch (IOException ignored) { }
+        for (Socket socket : activeSockets) closeQuietly(socket);
+        // Closing sockets unblocks workers. Give them a short graceful window to finish
+        // audit writes and cleanup before resorting to interruption.
+        sessions.shutdown();
+        try {
+            if (!sessions.awaitTermination(1_500, TimeUnit.MILLISECONDS)) sessions.shutdownNow();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            sessions.shutdownNow();
+        }
+    }
+
+    /** Actual bound port; useful when the server was started with port 0. */
+    public int localPort() { return ss == null ? -1 : ss.getLocalPort(); }
+
+    int activeSocketCount() { return activeSockets.size(); }
+    int queuedSessionCount() { return sessions.getQueue().size(); }
+    int sessionCapacity() { return sessions.getMaximumPoolSize() + ((ArrayBlockingQueue<?>) sessions.getQueue()).remainingCapacity()
+            + sessions.getQueue().size(); }
+
+    private void acceptLoop() {
+        while (running) {
+            try {
+                Socket s = ss.accept();
+                s.setTcpNoDelay(true);
+                activeSockets.add(s);
+                try {
+                    s.setSoTimeout(60_000);
+                    sessions.execute(() -> handle(s));
+                } catch (RejectedExecutionException overloaded) {
+                    activeSockets.remove(s);
+                    closeQuietly(s);
+                }
+            } catch (IOException e) {
+                if (running) Engine.log("Accept failed: " + e);
+            }
+        }
+    }
+
+    private boolean blocked(String ip) {
+        long[] f = fails.get(ip);
+        if (f == null) return false;
+        if (System.currentTimeMillis() - f[1] > 60_000) { fails.remove(ip); return false; }
+        return f[0] >= 8;
+    }
+
+    private long recordFailure(String ip) {
+        if (fails.size() > 4096) {
+            long cutoff = System.currentTimeMillis() - 60_000;
+            fails.entrySet().removeIf(entry -> entry.getValue()[1] < cutoff);
+            if (fails.size() > 4096) fails.clear();
+        }
+        long[] state = fails.compute(ip, (k, v) -> {
+            long now = System.currentTimeMillis();
+            if (v == null || now - v[1] > 60_000) return new long[]{1, now};
+            v[0]++;
+            return v;
+        });
+        return state[0];
+    }
+
+    private void handle(Socket s) {
+        try {
+            String ip = s.getInetAddress().getHostAddress();
+            if (blocked(ip)) return;
+            SecureChannel ch;
+            try {
+                ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), engine.cfg.encryption());
+            } catch (SecureChannel.ProbeClosed e) {
+                return;
+            } catch (SecureChannel.AuthException e) {
+                long attempts = recordFailure(ip);
+                engine.cfg.securityEvent("authentication_failure", "", "Rejected pairing attempt from " + ip + " (attempt " + attempts + "): " + e.getMessage());
+                if (attempts == 8) engine.cfg.securityEvent("pairing_throttled", "", "Temporarily throttled repeated pairing failures from " + ip);
+                Engine.log(e.getMessage());
+                try { Thread.sleep(Math.min(2_000L, 300L + attempts * 200L)); }
+                catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                return;
+            } catch (IOException e) {
+                return;
+            }
+            fails.remove(ip);
+            if (!engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey)) {
+                Engine.log("Rejected changed identity key for device " + ch.peerId);
+                ch.close();
+                return;
+            }
+            if (engine.cfg.peerBlocked(ch.peerId)) {
+                Engine.log("Rejected connection from revoked device " + ch.peerId);
+                ch.close();
+                return;
+            }
+            Engine.Session session = new Engine.Session(ch, ip);
+            try {
+                while (true) {
+                    Map<String, Object> req = ch.recvJson();
+                    String op = Json.str(req, "op", "");
+                    if (op.equals("bye")) break;
+                    Engine.Op h = engine.ops.get(op);
+                    if (h == null) {
+                        ch.sendJson(Json.map("ok", false, "error", "Unknown operation: " + op));
+                        continue;
+                    }
+                    h.handle(session, req);
+                }
+            } catch (EOFException | SocketException | SocketTimeoutException quiet) {
+                // other side hung up, or sat idle
+            } catch (Exception e) {
+                Engine.log("Session with " + ch.peerName + " ended: " + e);
+                try { ch.sendJson(Json.map("ok", false, "error", String.valueOf(e.getMessage()))); } catch (IOException ignored) { }
+            } finally {
+                ch.close();
+            }
+        } finally {
+            activeSockets.remove(s);
+            closeQuietly(s);
+        }
+    }
+
+    private static void closeQuietly(Socket s) {
+        try { s.close(); } catch (IOException ignored) { }
+    }
+}

@@ -1,0 +1,563 @@
+package lt;
+
+import com.sun.net.httpserver.HttpExchange;
+import lt.api.ApiServer;
+import lt.net.SecureChannel;
+import lt.net.Server;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.SecureRandom;
+import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Supplier;
+
+/** The core: holds settings, known devices, and the plug-in points features hook into. */
+public final class Engine {
+    public static final String VERSION = "1.0.1";
+    private final long startedAtMillis = System.currentTimeMillis();
+
+    // ---------- plug-in point types ----------
+
+    /** A request from another device (over the secure channel). Read from s.ch, answer on s.ch. */
+    @FunctionalInterface
+    public interface Op { void handle(Session s, Map<String, Object> req) throws Exception; }
+
+    /** An HTTP endpoint for the desktop window. Return a Map/List to be sent as JSON. */
+    @FunctionalInterface
+    public interface Route { Object handle(Req r) throws Exception; }
+
+    /** Like Route, but writes the HTTP response itself (used for streaming files). */
+    @FunctionalInterface
+    public interface RawRoute { void handle(Req r, HttpExchange ex) throws Exception; }
+
+    /** Shows a desktop notification (set by the tray feature). */
+    @FunctionalInterface
+    public interface Notifier { void show(String title, String text, boolean error); }
+
+    public static final class Session {
+        public final SecureChannel ch;
+        public final String remoteIp;
+        public Session(SecureChannel ch, String remoteIp) { this.ch = ch; this.remoteIp = remoteIp; }
+    }
+
+    public static final class Req {
+        public String method, path;
+        public Map<String, String> query = new HashMap<>();
+        public Map<String, Object> body = new LinkedHashMap<>();
+
+        public String q(String k) { return query.getOrDefault(k, ""); }
+    }
+
+    public static final class ApiError extends RuntimeException {
+        public final int status;
+        public ApiError(int status, String message) { super(message); this.status = status; }
+    }
+
+    // ---------- state ----------
+
+    public final Config cfg;
+    public final Throttle throttle;
+    public final History history;
+    public final RuntimeDiagnosticsHistory runtimeHistory;
+    public volatile Notifier notifier;
+    public final Peers peers = new Peers();
+    public final ExecutorService pool;
+    public final ScheduledExecutorService scheduler;
+    public final int tcpPort, apiPort, discoveryPort;
+    public final String apiToken;
+    public final Map<String, String> options;
+    public final Map<String, Op> ops = new ConcurrentHashMap<>();
+    public final Map<String, Route> routes = new ConcurrentHashMap<>();
+    public final Map<String, RawRoute> raws = new ConcurrentHashMap<>();
+    private final Map<String, Supplier<Object>> stateParts = new LinkedHashMap<>();
+    private final List<Feature> features = new ArrayList<>();
+    private Server server;
+    private ApiServer api;
+
+    public Engine(Config cfg, int tcpPort, int apiPort, int discoveryPort, Map<String, String> options) {
+        this.cfg = cfg;
+        this.history = new History(cfg.home);
+        this.runtimeHistory = createRuntimeHistory(cfg.home);
+        this.tcpPort = tcpPort;
+        this.apiPort = apiPort;
+        this.discoveryPort = discoveryPort;
+        this.options = options;
+        byte[] t = new byte[32];
+        new SecureRandom().nextBytes(t);
+        this.apiToken = HexFormat.of().formatHex(t);
+        ThreadFactory daemon = r -> {
+            Thread th = new Thread(r, "lt-worker");
+            th.setDaemon(true);
+            return th;
+        };
+        // Bound API requests, discovery work, and transfer jobs together. The
+        // cached pool could otherwise create an unbounded number of workers when
+        // clients open many slow or concurrent requests. CallerRunsPolicy applies
+        // back-pressure to the submitting thread instead of silently dropping work.
+        this.pool = new ThreadPoolExecutor(
+                8, 32, 30, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(128), daemon,
+                new ThreadPoolExecutor.CallerRunsPolicy());
+        this.throttle = new Throttle(cfg);
+        this.scheduler = Executors.newScheduledThreadPool(1, daemon);
+    }
+
+    private static RuntimeDiagnosticsHistory createRuntimeHistory(Path home) {
+        try { return new RuntimeDiagnosticsHistory(home); }
+        catch (IOException ex) { throw new IllegalStateException("Cannot initialize local runtime diagnostics", ex); }
+    }
+
+    public static void log(String msg) {
+        System.err.println(LocalTime.now().truncatedTo(ChronoUnit.SECONDS) + "  " + msg);
+    }
+
+    /** Tell the person something (if they have notifications on). Never blocks and never throws. */
+    public void notifyUser(String title, String text, boolean error) {
+        Notifier n = notifier;
+        if (n == null || !cfg.notifications()) return;
+        pool.submit(() -> {
+            try { n.show(title, text, error); } catch (Throwable ignored) { }
+        });
+    }
+
+    public SecureChannel.Identity identity() {
+        return new SecureChannel.Identity(cfg.deviceId(), cfg.deviceName(), cfg.deviceKeyPair());
+    }
+
+    // ---------- registration (used by features) ----------
+
+    public void registerOp(String name, Op op) { ops.put(name, op); }
+
+    public void registerRoute(String method, String path, Route r) { routes.put(method + " " + path, r); }
+
+    public void registerRaw(String method, String path, RawRoute r) { raws.put(method + " " + path, r); }
+
+    public void registerState(String key, Supplier<Object> s) {
+        synchronized (stateParts) { stateParts.put(key, s); }
+    }
+
+    // ---------- lifecycle ----------
+
+    /** Backwards-compatible startup: supplied features are treated as optional extensions. */
+    public void start(List<Feature> toStart) throws Exception { start(List.of(), toStart); }
+
+    /** Start required built-ins before optional extensions; a required failure aborts startup. */
+    public void start(List<Feature> required, List<Feature> optional) throws Exception {
+        registerCore();
+        try {
+            for (Feature f : required) startFeature(f, true);
+            for (Feature f : optional) startFeature(f, false);
+            server = new Server(this);
+            server.start(tcpPort);
+            api = new ApiServer(this);
+            api.start(apiPort);
+        } catch (Exception failure) {
+            log("Engine startup aborted; rolling back started features and services: " + failure);
+            stop();
+            throw failure;
+        }
+        // Remembered devices show up straight away (as offline until seen).
+        for (Map.Entry<String, Map<String, Object>> e : cfg.knownPeers().entrySet()) {
+            Map<String, Object> m = e.getValue();
+            String host = Json.str(m, "host", "");
+            if (host.isEmpty()) continue;
+            boolean manual = Json.bool(m, "manual", false);
+            peers.load(e.getKey(), Json.str(m, "name", "Unknown"), host, (int) Json.num(m, "port", 45455), manual);
+        }
+        // Devices added by IP can't be found by broadcast, so check on them now and then.
+        scheduler.scheduleWithFixedDelay(this::refreshManualPeers, 0, 15, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> runtimeHistory.record(runtimeDiagnostics()), 5, 5, TimeUnit.MINUTES);
+    }
+
+    private void startFeature(Feature feature, boolean required) throws Exception {
+        try {
+            feature.start(this);
+            features.add(feature);
+            log("Feature ready: " + feature.id());
+        } catch (Exception failure) {
+            if (required) throw new IllegalStateException("Required feature '" + feature.id() + "' failed to start", failure);
+            log("Optional feature '" + feature.id() + "' failed to start and was skipped: " + failure);
+            try { feature.stop(); } catch (Exception cleanup) { log("Optional feature cleanup failed: " + cleanup); }
+        }
+    }
+
+    public void stop() {
+        // Stop accepting work before shutting down shared executors. The TCP server
+        // closes tracked sockets so blocked handshakes and idle sessions are released.
+        for (Feature f : features) {
+            try { f.stop(); } catch (Exception e) { log("Feature '" + f.id() + "' shutdown failed: " + e); }
+        }
+        if (server != null) server.stop();
+        if (api != null) api.stop();
+        scheduler.shutdownNow();
+        pool.shutdownNow();
+    }
+
+    private void refreshManualPeers() {
+        for (Peers.Peer p : peers.all()) {
+            if (!p.manual) continue;
+            pool.submit(() -> {
+                try {
+                    probe(p.host, p.port);
+                } catch (Exception e) {
+                    p.failed = true;
+                }
+            });
+        }
+    }
+
+    // ---------- talking to other devices ----------
+
+    public List<String> featureIds() {
+        List<String> l = new ArrayList<>();
+        for (Feature f : features) l.add(f.id());
+        return l;
+    }
+
+    /** Open an authenticated connection to a known device. Throws ApiError with a user-friendly message. */
+    public SecureChannel open(String peerId) throws IOException {
+        Peers.Peer p = peers.get(peerId);
+        if (p == null) throw new ApiError(404, "Unknown device");
+        String code = cfg.peerCode(peerId);
+        if (code == null) throw new ApiError(409, "needs_code");
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress(p.host, p.port), 5000);
+            s.setTcpNoDelay(true);
+            SecureChannel ch = SecureChannel.client(s, identity(), code, cfg.encryption(), peerId);
+            if (!cfg.pinPeerKey(ch.peerId, ch.peerSigningKey)) {
+                ch.close();
+                throw new IOException("Device identity key changed. Connection rejected; verify the device before re-pairing.");
+            }
+            p.failed = false;
+            if (p.manual) p.lastSeen = System.currentTimeMillis();
+            return ch;
+        } catch (SecureChannel.AuthException e) {
+            closeQuietly(s);
+            throw new ApiError(401, "Wrong pairing code for " + p.name + ". Check the code shown on that device.");
+        } catch (IOException e) {
+            closeQuietly(s);
+            p.failed = true;
+            throw new ApiError(502, "Can't reach " + p.name + " (" + e.getMessage() + ")");
+        }
+    }
+
+    /** Connect to host:port just to learn which device is there, and remember it. */
+    public Peers.Peer probe(String host, int port) throws IOException {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, port), 3000);
+            SecureChannel.Identity pid = SecureChannel.probe(s, identity());
+            if (pid.id().equals(cfg.deviceId())) throw new ApiError(400, "That is this device");
+            String name = Config.cleanName(pid.name(), "Unknown");
+            Peers.Peer p = peers.seen(pid.id(), name, host, port, true);
+            cfg.rememberPeer(pid.id(), name, host, port, true);
+            return p;
+        }
+    }
+
+    private static void closeQuietly(Socket s) {
+        try { s.close(); } catch (IOException ignored) { }
+    }
+
+    // ---------- state shown in the window ----------
+
+    public Map<String, Object> selfInfo() {
+        return Json.map(
+                "id", cfg.deviceId(),
+                "name", cfg.deviceName(),
+                "identityFingerprint", Config.fingerprint(cfg.deviceKeyPair().getPublic().getEncoded()),
+                "code", Config.formatCode(cfg.code()),
+                "encryption", cfg.encryption(),
+                "autoAccept", cfg.autoAccept(),
+                "notifications", cfg.notifications(),
+                "speedLimitKB", cfg.speedLimitKB(),
+                "maxConcurrent", cfg.maxConcurrent(),
+                "downloadDir", cfg.downloadDir().toString(),
+                "tcpPort", tcpPort,
+                "discoveryPort", discoveryPort,
+                "version", VERSION);
+    }
+
+    public Map<String, Object> peerInfo(Peers.Peer p) {
+        Map<String, Object> profile = cfg.peerProfile(p.id);
+        String alias = String.valueOf(profile.getOrDefault("alias", ""));
+        return Json.map(
+                "id", p.id, "name", p.name, "displayName", alias.isBlank() ? p.name : alias,
+                "host", p.host, "port", p.port, "platform", p.platform, "online", peers.online(p),
+                "lastSeen", p.lastSeen, "hasCode", cfg.peerCode(p.id) != null, "blocked", cfg.peerBlocked(p.id), "manual", p.manual,
+                "alias", alias, "group", profile.getOrDefault("group", ""),
+                "favorite", profile.getOrDefault("favorite", false),
+                "autoAccept", profile.getOrDefault("autoAccept", false),
+                "allowReceive", profile.getOrDefault("allowReceive", true),
+                "allowBrowse", profile.getOrDefault("allowBrowse", true),
+                "allowDownload", profile.getOrDefault("allowDownload", true),
+                "allowUpload", profile.getOrDefault("allowUpload", true),
+                "allowClipboard", profile.getOrDefault("allowClipboard", true),
+                "allowSyncDelete", profile.getOrDefault("allowSyncDelete", false),
+                "identityFingerprint", cfg.peerFingerprint(p.id),
+                "identityFingerprintVerified", cfg.peerFingerprintVerified(p.id));
+    }
+
+    public Map<String, Object> state() {
+        Map<String, Object> st = new LinkedHashMap<>();
+        st.put("self", selfInfo());
+        List<Map<String, Object>> pl = new ArrayList<>();
+        for (Peers.Peer p : peers.all()) pl.add(peerInfo(p));
+        pl.sort((a, b) -> {
+            boolean oa = (Boolean) a.get("online"), ob = (Boolean) b.get("online");
+            if (oa != ob) return oa ? -1 : 1;
+            return String.valueOf(a.get("name")).compareToIgnoreCase(String.valueOf(b.get("name")));
+        });
+        st.put("peers", pl);
+        st.put("features", featureIds());
+        st.put("runtimeDiagnostics", runtimeDiagnostics());
+        synchronized (stateParts) {
+            for (Map.Entry<String, Supplier<Object>> e : stateParts.entrySet()) st.put(e.getKey(), e.getValue().get());
+        }
+        return st;
+    }
+
+    /** Aggregate, local-only runtime counters. Contains no peer identifiers or addresses. */
+    public Map<String, Object> runtimeDiagnostics() {
+        ThreadPoolExecutor workers = pool instanceof ThreadPoolExecutor t ? t : null;
+        long uptime = Math.max(0L, System.currentTimeMillis() - startedAtMillis);
+        long online = peers.all().stream().filter(peers::online).count();
+        Map<String, Object> out = Json.map(
+                "uptimeMillis", uptime,
+                "knownPeerCount", peers.all().size(),
+                "onlinePeerCount", online,
+                "registeredFeatureCount", featureIds().size(),
+                "registeredRouteCount", routes.size(),
+                "registeredOperationCount", ops.size(),
+                "workerPoolActive", workers == null ? -1 : workers.getActiveCount(),
+                "workerPoolSize", workers == null ? -1 : workers.getPoolSize(),
+                "workerPoolQueued", workers == null ? -1 : workers.getQueue().size(),
+                "schedulerPoolSize", scheduler.isShutdown() ? 0 : 1,
+                "sampledAt", System.currentTimeMillis());
+        return out;
+    }
+
+    private static Map<String, Object> qualityStats(List<Long> values) {
+        if (values.isEmpty()) return Json.map("min", -1, "median", -1, "max", -1, "samples", 0);
+        List<Long> sorted = new ArrayList<>(values);
+        Collections.sort(sorted);
+        long median = sorted.size() % 2 == 1 ? sorted.get(sorted.size() / 2)
+                : (sorted.get(sorted.size() / 2 - 1) + sorted.get(sorted.size() / 2)) / 2;
+        return Json.map("min", sorted.get(0), "median", median, "max", sorted.get(sorted.size() - 1), "samples", sorted.size());
+    }
+
+    // ---------- core HTTP routes ----------
+
+    private void registerCore() {
+        registerOp("diag.ping", (session, req) -> {
+            String nonce = Json.str(req, "nonce", "");
+            if (nonce.isBlank() || nonce.length() > 96) throw new IOException("Invalid diagnostic ping nonce");
+            session.ch.sendJson(Json.map("ok", true, "op", "diag.pong", "nonce", nonce));
+        });
+        registerRoute("POST", "/api/diagnostics/peer-quality", r -> {
+            String peerId = Json.str(r.body, "peerId", "");
+            int requested = (int) Json.num(r.body, "samples", 5);
+            if (peerId.isBlank()) throw new ApiError(400, "Choose a paired device");
+            if (requested < 1 || requested > 10) throw new ApiError(400, "Sample count must be between 1 and 10");
+            Peers.Peer peer = peers.get(peerId);
+            if (peer == null || cfg.peerCode(peerId) == null || cfg.peerBlocked(peerId))
+                throw new ApiError(403, "Device must be paired and not blocked");
+            List<Long> handshake = new ArrayList<>(), roundTrip = new ArrayList<>();
+            int failures = 0;
+            for (int i = 0; i < requested; i++) {
+                long started = System.nanoTime();
+                try (SecureChannel ch = open(peerId)) {
+                    long connected = System.nanoTime();
+                    String nonce = UUID.randomUUID().toString();
+                    ch.sendJson(Json.map("op", "diag.ping", "nonce", nonce));
+                    Map<String, Object> pong = ch.recvJson();
+                    long finished = System.nanoTime();
+                    if (!Json.bool(pong, "ok", false) || !"diag.pong".equals(Json.str(pong, "op", ""))
+                            || !nonce.equals(Json.str(pong, "nonce", ""))) throw new IOException("Invalid diagnostic response");
+                    handshake.add(TimeUnit.NANOSECONDS.toMillis(connected - started));
+                    roundTrip.add(TimeUnit.NANOSECONDS.toMillis(finished - connected));
+                } catch (Exception failure) { failures++; }
+            }
+            return Json.map("ok", true, "attempted", requested, "succeeded", roundTrip.size(), "failed", failures,
+                    "handshakeMillis", qualityStats(handshake), "roundTripMillis", qualityStats(roundTrip),
+                    "measurement", "Authenticated encrypted-channel request/response; includes network and remote processing time",
+                    "sampledAt", System.currentTimeMillis());
+        });
+        registerRoute("GET", "/api/state", r -> state());
+        registerRoute("GET", "/api/diagnostics/runtime-history", r -> Json.map(
+                "enabled", runtimeHistory.enabled(), "samples", runtimeHistory.list()));
+        registerRoute("POST", "/api/diagnostics/runtime-history", r -> {
+            Object requested = r.body.get("enabled");
+            if (!(requested instanceof Boolean value)) throw new ApiError(400, "Expected an enabled boolean");
+            try {
+                runtimeHistory.setEnabled(value);
+                if (value) runtimeHistory.record(runtimeDiagnostics());
+            } catch (IOException ex) { throw new ApiError(500, "Unable to update local diagnostic history"); }
+            return Json.map("enabled", runtimeHistory.enabled(), "samples", runtimeHistory.list().size());
+        });
+
+        registerRoute("POST", "/api/settings", r -> {
+            if (r.body.get("name") instanceof String n && !n.isBlank()) cfg.setDeviceName(n);
+            if (r.body.get("encryption") instanceof Boolean b) cfg.setEncryption(b);
+            if (r.body.get("autoAccept") instanceof Boolean b) cfg.setAutoAccept(b);
+            if (r.body.get("notifications") instanceof Boolean b) cfg.setNotifications(b);
+            if (r.body.get("speedLimitKB") instanceof Number n) cfg.setSpeedLimitKB(n.longValue());
+            if (r.body.get("maxConcurrent") instanceof Number n) cfg.setMaxConcurrent(n.intValue());
+            if (r.body.get("downloadDir") instanceof String dir && !dir.isBlank()) {
+                Path p = Paths.get(dir).toAbsolutePath();
+                try {
+                    Files.createDirectories(p);
+                } catch (IOException e) {
+                    throw new ApiError(400, "Can't use that folder: " + e.getMessage());
+                }
+                cfg.setDownloadDir(p);
+            }
+            return selfInfo();
+        });
+
+        registerRoute("POST", "/api/code/regenerate", r -> {
+            cfg.regenerateCode();
+            return selfInfo();
+        });
+
+        registerRoute("POST", "/api/peers/probe", r -> {
+            String host = Json.str(r.body, "host", "").trim();
+            int port = (int) Json.num(r.body, "port", 45455);
+            if (host.isEmpty() || host.contains(" ") || port < 1 || port > 65535) throw new ApiError(400, "Enter an address like 192.168.1.20");
+            try {
+                return peerInfo(probe(host, port));
+            } catch (ApiError e) {
+                throw e;
+            } catch (IOException e) {
+                throw new ApiError(502, "Nothing answered at " + host + ":" + port + " (" + e.getMessage() + "). Is KitsuneLink running there, and is the firewall allowing it?");
+            }
+        });
+
+        registerRoute("POST", "/api/peers/code", r -> {
+            String id = Json.str(r.body, "id", "");
+            String code = Config.normalizeCode(Json.str(r.body, "code", ""));
+            Peers.Peer p = peers.get(id);
+            if (p == null) throw new ApiError(404, "Unknown device");
+            if (code.length() != Config.CODE_LENGTH)
+                throw new ApiError(400, "A pairing code has " + Config.CODE_LENGTH + " letters and numbers, like K7M2P-9XQ4T");
+            cfg.setPeerCode(id, code);
+            boolean verified = false;
+            try (SecureChannel ch = open(id)) {
+                verified = true;
+            } catch (ApiError e) {
+                if (e.status == 401) {
+                    cfg.clearPeerCode(id);
+                    throw e;
+                }
+                // Can't reach it right now: keep the code, we just couldn't check it.
+            }
+            return Json.map("ok", true, "verified", verified);
+        });
+
+        registerRoute("POST", "/api/peers/verify-fingerprint", r -> {
+            String id = Json.str(r.body, "id", "");
+            if (id.isBlank() || !cfg.knownPeers().containsKey(id)) throw new ApiError(404, "Unknown paired device");
+            String expected = Json.str(r.body, "fingerprint", "");
+            if (expected.isBlank()) throw new ApiError(400, "Enter the fingerprint confirmed on the other device");
+            if (!cfg.verifyPeerFingerprint(id, expected)) throw new ApiError(409, "Fingerprint does not match the pinned device identity");
+            return Json.map("ok", true, "verified", true, "identityFingerprint", cfg.peerFingerprint(id));
+        });
+
+        registerRoute("POST", "/api/peers/profile", r -> {
+            String id = Json.str(r.body, "id", "");
+            if (id.isBlank() || peers.get(id) == null || !cfg.knownPeers().containsKey(id))
+                throw new ApiError(404, "Unknown device");
+            if (Json.bool(r.body, "autoAccept", false) && cfg.peerCode(id) == null)
+                throw new ApiError(409, "Pair this device before enabling automatic acceptance");
+            String alias = Json.str(r.body, "alias", "");
+            String group = Json.str(r.body, "group", "");
+            if (alias.length() > 64 || group.length() > 48)
+                throw new ApiError(400, "Device alias or group is too long");
+            boolean allowReceive = Json.bool(r.body, "allowReceive", true);
+            boolean allowBrowse = Json.bool(r.body, "allowBrowse", true);
+            boolean allowDownload = Json.bool(r.body, "allowDownload", allowBrowse);
+            boolean allowUpload = Json.bool(r.body, "allowUpload", allowReceive);
+            boolean allowClipboard = Json.bool(r.body, "allowClipboard", true);
+            boolean allowSyncDelete = Json.bool(r.body, "allowSyncDelete", false);
+            boolean autoAccept = Json.bool(r.body, "autoAccept", false);
+            if (autoAccept && (!allowReceive || cfg.peerCode(id) == null))
+                throw new ApiError(409, "Pair the device and allow incoming transfers before enabling automatic acceptance");
+            cfg.updatePeerProfile(id, alias, group, Json.bool(r.body, "favorite", false), autoAccept);
+            cfg.updatePeerPermissions(id, allowReceive, allowBrowse, allowDownload, allowUpload, allowClipboard, allowSyncDelete);
+            return peerInfo(peers.get(id));
+        });
+
+        registerRoute("GET", "/api/peers/groups", r -> {
+            Map<String, Map<String, Object>> groups = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            for (Peers.Peer peer : peers.all()) {
+                String group = String.valueOf(cfg.peerProfile(peer.id).getOrDefault("group", "")).trim();
+                if (group.isEmpty()) continue;
+                Map<String, Object> summary = groups.computeIfAbsent(group,
+                        ignored -> Json.map("name", group, "devices", 0L, "online", 0L, "favourites", 0L));
+                summary.put("devices", Json.num(summary, "devices", 0) + 1);
+                if (peers.online(peer) && !cfg.peerBlocked(peer.id))
+                    summary.put("online", Json.num(summary, "online", 0) + 1);
+                if (Boolean.TRUE.equals(cfg.peerProfile(peer.id).get("favorite")))
+                    summary.put("favourites", Json.num(summary, "favourites", 0) + 1);
+            }
+            return Json.map("groups", new ArrayList<>(groups.values()));
+        });
+
+        registerRoute("GET", "/api/peers/activity", r -> {
+            String id = r.q("id");
+            if (id.isBlank() || !cfg.knownPeers().containsKey(id)) throw new ApiError(404, "Unknown device");
+            List<Object> items = new ArrayList<>();
+            long sent = 0, received = 0, sentBytes = 0, receivedBytes = 0;
+            int successful = 0, failed = 0;
+            for (Map<String, Object> item : history.list()) {
+                if (!id.equals(Json.str(item, "peerId", ""))) continue;
+                String direction = Json.str(item, "direction", "");
+                long bytes = Math.max(0, Json.num(item, "total", 0));
+                if ("send".equals(direction)) { sent++; sentBytes += bytes; }
+                else if ("receive".equals(direction)) { received++; receivedBytes += bytes; }
+                if ("done".equals(Json.str(item, "status", ""))) successful++;
+                else failed++;
+                if (items.size() < 30) items.add(item);
+            }
+            return Json.map("sent", sent, "received", received, "sentBytes", sentBytes,
+                    "receivedBytes", receivedBytes, "successful", successful, "failed", failed, "items", items);
+        });
+
+        registerRoute("POST", "/api/peers/revoke", r -> {
+            String id = Json.str(r.body, "id", "");
+            if (id.isBlank() || !cfg.knownPeers().containsKey(id)) throw new ApiError(404, "Unknown device");
+            cfg.clearPeerCode(id);
+            Peers.Peer peer = peers.get(id);
+            return peer == null ? Json.map("ok", true, "revoked", true) : peerInfo(peer);
+        });
+
+        registerRoute("POST", "/api/peers/forget", r -> {
+            String id = Json.str(r.body, "id", "");
+            cfg.forgetPeer(id);
+            Peers.Peer p = peers.get(id);
+            if (p != null && !p.manual && peers.online(p)) {
+                // still visible on the network: just forget the code
+            } else {
+                peers.remove(id);
+            }
+            return Json.map("ok", true);
+        });
+
+        registerRoute("POST", "/api/shutdown", r -> {
+            Thread t = new Thread(() -> {
+                try { Thread.sleep(200); } catch (InterruptedException ignored) { }
+                System.exit(0);
+            });
+            t.setDaemon(true);
+            t.start();
+            return Json.map("ok", true);
+        });
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "product": "KitsuneLink",
+  "version": "1.0.1",
+  "milestone": "M17",
+  "artifact_type": "source-release-candidate",
+  "java_target": 17,
+  "local_checks": ["release-preflight", "engine-build", "engine-regressions", "desktop-pom-xml-parse"],
+  "external_gates_pending": ["hosted-cross-platform-ci", "native-app-image-launch", "code-signing-and-notarization", "physical-multi-device-soak", "automatic-update-validation"]
+}

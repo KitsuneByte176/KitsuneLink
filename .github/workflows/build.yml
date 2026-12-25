@@ -1,0 +1,92 @@
+name: Build and regression checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine-regressions:
+    name: Engine regressions (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run engine regressions
+        shell: bash
+        run: bash engine/test/run-regressions.sh
+
+  desktop-build:
+    name: JavaFX desktop compile (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Java 21 and Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: desktop/pom.xml
+      - name: Compile JavaFX desktop and engine
+        run: mvn --batch-mode --no-transfer-progress -f desktop/pom.xml clean package -DskipTests
+
+  source-preflight:
+    name: Release source preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Validate source and version consistency
+        run: bash scripts/release-preflight.sh
+
+  app-image-packaging:
+    name: Native app-image (${{ matrix.os }})
+    needs: [desktop-build]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Java 21 and Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: desktop/pom.xml
+      - name: Build native app-image
+        shell: bash
+        run: bash scripts/package-app-image.sh
+      - name: Generate release manifest and SHA-256 checksums
+        run: python scripts/write-release-manifest.py desktop/target/dist/KitsuneLink
+      - name: Upload platform app-image
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitsuneLink-1.0.1-${{ runner.os }}-app-image
+          path: desktop/target/dist/**
+          if-no-files-found: error
+          retention-days: 14
