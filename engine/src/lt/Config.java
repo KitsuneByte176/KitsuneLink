@@ -363,6 +363,7 @@ public final class Config {
         do { value = newCode(); } while (value.equals(code()));
         d.put("oneTimeCode", value);
         d.put("oneTimeCodeExpiresAt", System.currentTimeMillis() + 5 * 60_000L);
+        d.remove("oneTimeCodeReservedBy");
         save();
         securityEvent("one_time_pairing_code_created", "", "Created a single-use pairing code valid for five minutes");
         return value;
@@ -375,14 +376,34 @@ public final class Config {
     public synchronized long oneTimeCodeExpiresAt() {
         return oneTimeCode() == null ? 0L : ((Number) d.get("oneTimeCodeExpiresAt")).longValue();
     }
+    public synchronized String oneTimeCodeReservedBy() {
+        Object value = d.get("oneTimeCodeReservedBy");
+        return value instanceof String id && !id.isBlank() ? id : null;
+    }
+    public synchronized boolean reserveOneTimeCode(String expected, String peerId) {
+        String active = oneTimeCode();
+        if (active == null || expected == null || peerId == null || peerId.isBlank()
+                || !MessageDigest.isEqual(active.getBytes(StandardCharsets.US_ASCII), expected.getBytes(StandardCharsets.US_ASCII))) return false;
+        String reserved = oneTimeCodeReservedBy();
+        if (reserved != null && !reserved.equals(peerId)) return false;
+        d.put("oneTimeCodeReservedBy", peerId);
+        save();
+        return true;
+    }
     public synchronized boolean consumeOneTimeCode(String expected) {
+        return consumeOneTimeCode(expected, null);
+    }
+    public synchronized boolean consumeOneTimeCode(String expected, String peerId) {
         String active = oneTimeCode();
         if (active == null || expected == null || !MessageDigest.isEqual(
                 active.getBytes(StandardCharsets.US_ASCII), expected.getBytes(StandardCharsets.US_ASCII))) return false;
+        if (peerId != null && !peerId.equals(oneTimeCodeReservedBy())) return false;
         d.remove("oneTimeCode");
         d.remove("oneTimeCodeExpiresAt");
+        d.remove("oneTimeCodeReservedBy");
         save();
-        securityEvent("one_time_pairing_code_consumed", "", "Single-use pairing code was consumed after authenticated pairing");
+        securityEvent("one_time_pairing_code_consumed", peerId == null ? "" : peerId,
+                "Single-use pairing code was consumed after authenticated pairing confirmation");
         return true;
     }
     public synchronized String regenerateCode() {
