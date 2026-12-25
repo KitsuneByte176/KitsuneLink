@@ -1,6 +1,6 @@
 # Native desktop packaging
 
-KitsuneLink uses the JDK `jpackage` tool. Packages are built on the target operating system because `jpackage` does not cross-compile native installers. The application runtime is bundled with each installer; end users do not need a system-wide Java or Maven installation.
+KitsuneLink uses the JDK `jpackage` tool. Packages are built on the target operating system because `jpackage` does not cross-compile native installers. The application runtime is bundled with each installer; end users do not need a system-wide Java or Maven installation. Installers cap the desktop JVM at 384 MB and limit JVM processor sizing to reduce pressure on older systems. The engine process uses an adaptive 192 MB heap on low-resource PCs and a 384 MB heap otherwise; the UI also reduces background worker count and polling frequency, and disables decorative animation when physical RAM is at or below 2 GB or the CPU count is two or fewer.
 
 ## Published formats
 
@@ -29,7 +29,7 @@ The build workflow compiles the desktop application and runs engine regressions 
 
 Each platform artifact contains a `SHA256SUMS.txt` file. Native installer builds are not considered verified until the corresponding platform job completes successfully.
 
-## Troubleshooting
+## Legacy and low-resource systems\n\nThe current Windows installer targets supported modern Windows versions and is **not Windows 7 compatible**. The application is compiled for Java 17 and JavaFX 21; a Windows 7 edition would require a separate legacy port and runtime/JavaFX toolchain, then its own security and network interoperability testing. Do not relabel the current EXE as Windows 7 compatible.\n\nThe low-resource profile is a best-effort optimization, not a guarantee that a full desktop environment will run comfortably with only 1 GB RAM. Test on the target hardware, especially while transferring large files. The recommended minimum remains 2 GB RAM; 4 GB is recommended.\n\n## Troubleshooting
 
 - `mvn` missing: install Maven 3.9+ and retry.
 - `jpackage` missing: use a full JDK, not a JRE.
