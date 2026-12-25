@@ -257,6 +257,7 @@ public final class Engine {
                 Map<String, Object> confirmation = ch.recvJson();
                 String permanentCode = Json.str(confirmation, "permanentCode", "");
                 cfg.completePeerPairing(peerId, Json.bool(confirmation, "ok", false) ? permanentCode : null);
+                SecureChannel.forgetCode(code);
             }
             p.failed = false;
             if (p.manual) p.lastSeen = System.currentTimeMillis();
