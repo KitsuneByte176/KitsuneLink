@@ -325,6 +325,7 @@ final class DesktopTabs {
         private final ComboBox<Map<String, Object>> qualityPeer = new ComboBox<>();
         private final ChoiceBox<Integer> qualitySamples = new ChoiceBox<>(FXCollections.observableArrayList(3, 5, 10));
         private final Label qualityResult = muted("No peer-quality measurement run yet.");
+        private final Label speedTestResult = muted("No encrypted throughput test run yet.");
         private final Label performanceSummary = muted("Diagnostics are paused.");
         private final Label engineRuntimeSummary = muted("Engine runtime diagnostics are paused.");
         private final Label updated = muted("Not yet updated");
@@ -353,8 +354,12 @@ final class DesktopTabs {
                 @Override public Map<String, Object> fromString(String value) { return null; }
             });
             qualitySamples.setValue(5);
-            Button measurePeer = button("Measure peer quality", this::measurePeerQuality);
+            Button measurePeer = button("Measure peer quality / ping", this::measurePeerQuality);
             measurePeer.disableProperty().bind(qualityPeer.valueProperty().isNull());
+            Button speedTest = button("Run encrypted speed test", this::runSpeedTest);
+            speedTest.disableProperty().bind(qualityPeer.valueProperty().isNull());
+            Button poke = button("Send a friendly poke", this::sendPoke);
+            poke.disableProperty().bind(qualityPeer.valueProperty().isNull());
             Button export = button("Export diagnostic report…", this::exportReport);
             export.disableProperty().bind(enabled.selectedProperty().not());
             HBox controls = buttonRow(enabled, new Region(), export);
@@ -366,6 +371,7 @@ final class DesktopTabs {
                     sectionTitle("Device activity"), deviceSummary,
                     sectionTitle("Network diagnostics"), networkSummary,
                     new Label("Authenticated peer connection quality"), buttonRow(qualityPeer, qualitySamples, measurePeer), qualityResult,
+                    buttonRow(speedTest, poke), speedTestResult,
                     sectionTitle("Engine runtime"), engineRuntimeSummary,
                     sectionTitle("Desktop performance"), performanceSummary, updated);
             render();
@@ -492,6 +498,30 @@ final class DesktopTabs {
                 qualityResult.setText("Peer-quality measurement failed: " + MainWindow.shortError(ex));
                 win.setStatus("Peer-quality measurement failed: " + MainWindow.shortError(ex));
             });
+        }
+
+        private void runSpeedTest() {
+            Map<String, Object> selected = qualityPeer.getValue();
+            if (selected == null) return;
+            String peerId = UiSupport.str(selected, "id");
+            speedTestResult.setText("Sending a 4 MiB encrypted test payload…");
+            win.async(() -> win.client.post("/api/network/speed-test", Map.of("peerId", peerId, "bytes", 4L << 20)), result -> {
+                speedTestResult.setText("Encrypted upload throughput to " + UiSupport.str(result, "peer") + ": "
+                        + String.format(Locale.ROOT, "%.2f MiB/s", UiSupport.decimal(result, "mibPerSecond"))
+                        + " · " + String.format(Locale.ROOT, "%.0f ms", UiSupport.decimal(result, "elapsedMillis"))
+                        + " · Includes connection setup and remote processing.");
+            }, ex -> speedTestResult.setText("Speed test failed: " + MainWindow.shortError(ex)));
+        }
+
+        private void sendPoke() {
+            Map<String, Object> selected = qualityPeer.getValue();
+            if (selected == null) return;
+            String peerId = UiSupport.str(selected, "id");
+            String name = UiSupport.str(selected, "displayName", UiSupport.str(selected, "name"));
+            if (!UiSupport.confirm(win.stage(), "Send a friendly poke", "Send a KitsuneLink notification to " + name + "?")) return;
+            win.async(() -> win.client.post("/api/network/poke", Map.of("peerId", peerId)),
+                    result -> win.setStatus("Friendly poke sent to " + name),
+                    ex -> UiSupport.warn(win.stage(), "Friendly poke", MainWindow.shortError(ex)));
         }
 
         private String qualityValue(Map<String, Object> stats, String key) {
