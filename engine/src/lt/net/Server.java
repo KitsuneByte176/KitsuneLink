@@ -166,11 +166,19 @@ public final class Server {
                 return;
             }
             Engine.Session session = new Engine.Session(ch, ip);
+            boolean pairingConfirmationRequired = ch.authenticatedWithOneTimeCode();
             try {
                 while (true) {
                     Map<String, Object> req = ch.recvJson();
                     String op = Json.str(req, "op", "");
                     if (op.equals("bye")) break;
+                    if (pairingConfirmationRequired) {
+                        if (!op.equals("pairing.confirm")) {
+                            ch.sendJson(Json.map("ok", false, "error", "One-time pairing must be confirmed before other operations."));
+                            break;
+                        }
+                        pairingConfirmationRequired = false;
+                    }
                     Engine.Op h = engine.ops.get(op);
                     if (h == null) {
                         ch.sendJson(Json.map("ok", false, "error", "Unknown operation: " + op));
