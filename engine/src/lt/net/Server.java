@@ -108,7 +108,19 @@ public final class Server {
             if (blocked(ip)) return;
             SecureChannel ch;
             try {
-                ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), engine.cfg.encryption());
+                String oneTimeCode = engine.cfg.oneTimeCode();
+                if (oneTimeCode == null) {
+                    ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), engine.cfg.encryption());
+                } else {
+                    synchronized (engine.cfg) {
+                        oneTimeCode = engine.cfg.oneTimeCode();
+                        ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), oneTimeCode, engine.cfg.encryption());
+                        if (ch.authenticatedWithOneTimeCode() && !engine.cfg.consumeOneTimeCode(oneTimeCode)) {
+                            ch.close();
+                            return;
+                        }
+                    }
+                }
             } catch (SecureChannel.ProbeClosed e) {
                 return;
             } catch (SecureChannel.AuthException e) {
