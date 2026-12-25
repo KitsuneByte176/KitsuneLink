@@ -3,6 +3,7 @@ package lt.fx;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Scene;
+import javafx.scene.image.Image;
 import javafx.scene.control.Alert;
 import javafx.stage.Stage;
 import lt.UiLink;
@@ -54,6 +55,8 @@ public final class LanTransferApp extends Application {
             mainWindow = new MainWindow(stage, client);
             Scene scene = new Scene(mainWindow.root(), 1240, 820);
             stage.setTitle("KitsuneLink");
+            var appIcon = LanTransferApp.class.getResource("/lt/fx/kitsunelink.png");
+            if (appIcon != null) stage.getIcons().add(new Image(appIcon.toExternalForm()));
             stage.setMinWidth(760);
             stage.setMinHeight(560);
             stage.setScene(scene);
