@@ -2,7 +2,7 @@
 
 Formerly LAN Transfer. The product has been renamed to **KitsuneLink**; existing device identities, settings, pairing data and transfer history remain in the legacy `~/.lantransfer` data directory for a safe upgrade. `KITSUNELINK_HOME` is the preferred override; the previous `LANTRANSFER_HOME` variable remains supported.
 
-Send files and whole folders between two PCs on the same Wi-Fi / network (Windows ↔ Windows, Linux ↔ Linux, or mixed),
+Send files and whole folders between Windows, macOS, and Linux computers on the same Wi-Fi / network (including mixed operating systems),
 and share folders, files and videos so the other PC can view or stream them **without copying**.
 
 The desktop interface is built with **JavaFX**. The networking engine remains plain Java and communicates with the
