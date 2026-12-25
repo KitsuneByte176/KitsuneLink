@@ -324,13 +324,12 @@ public final class PhoneFeature implements Feature {
     private void loadResumableUploads() throws IOException {
         synchronized (resumableUploads) {
             if (resumeRecordsLoaded) return;
-            resumeRecordsLoaded = true;
             Path dir = uploadDir();
             if (Files.isSymbolicLink(dir)) throw new IOException("Phone upload directory is a symbolic link");
-            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) return;
+            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) { resumeRecordsLoaded = true; return; }
             Path index = resumeIndex();
             if (Files.isSymbolicLink(index)) throw new IOException("Phone resume index is a symbolic link");
-            if (!Files.isRegularFile(index, LinkOption.NOFOLLOW_LINKS)) return;
+            if (!Files.isRegularFile(index, LinkOption.NOFOLLOW_LINKS)) { resumeRecordsLoaded = true; return; }
             boolean changed = false;
             try {
                 Map<String, Object> root = Json.parseObject(Files.readString(index, StandardCharsets.UTF_8));
@@ -372,6 +371,7 @@ public final class PhoneFeature implements Feature {
                 changed = true;
             }
             if (changed) persistResumableUploads();
+            resumeRecordsLoaded = true;
         }
     }
 
@@ -413,7 +413,7 @@ public final class PhoneFeature implements Feature {
         long size;
         try { size = Long.parseLong(rawSize == null ? "" : rawSize); }
         catch (NumberFormatException bad) { json(ex, 400, Json.map("ok", false, "error", "Invalid file size")); return; }
-        if (name == null || name.isBlank() || size < 0 || size > MAX_UPLOAD) {
+        if (name == null || name.isBlank() || name.length() > 1024 || size < 0 || size > MAX_UPLOAD) {
             json(ex, 400, Json.map("ok", false, "error", "Invalid file name or size")); return;
         }
         Path dir = uploadDir();
