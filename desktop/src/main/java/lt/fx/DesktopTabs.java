@@ -116,7 +116,11 @@ final class DesktopTabs {
         private final ListView<ActivityItem> live = new ListView<>();
         private final ListView<String> recent = new ListView<>();
         private final Label liveSummary = muted("Waiting for engine status…");
+        private final Label completedMetric = new Label("0");
+        private final Label bytesMetric = new Label("0 B");
+        private final Label speedRecordMetric = new Label("—");
         private long lastHistoryRefresh;
+        private int mascotClicks;
 
         DashboardTab(MainWindow win) {
             this.win = win;
@@ -131,7 +135,10 @@ final class DesktopTabs {
                     metric("ONLINE DEVICES", onlineValue, "Currently reachable"),
                     metric("PAIRED DEVICES", pairedValue, "Trusted by this device"),
                     metric("ACTIVE TRANSFERS", activeValue, "Sending or receiving"),
-                    metric("SYNC JOBS", syncValue, "Configured jobs"));
+                    metric("SYNC JOBS", syncValue, "Configured jobs"),
+                    metric("COMPLETED TRANSFERS", completedMetric, "Saved in transfer history"),
+                    metric("DATA TRANSFERRED", bytesMetric, "Across saved history"),
+                    metric("PERSONAL SPEED RECORD", speedRecordMetric, "Best recorded average")); 
             metrics.widthProperty().addListener((o, old, width) -> metrics.setPrefWrapLength(Math.max(320, width.doubleValue())));
 
             HBox actions = buttonRow(
@@ -183,7 +190,21 @@ final class DesktopTabs {
             HBox.setHgrow(recentHeading.getChildren().get(1), Priority.ALWAYS);
             recentHeading.getChildren().add(button("View history", () -> win.showTab("History")));
             VBox heroCopy = new VBox(7, heading, intro);
-            HBox hero = new HBox(heroCopy);
+            Label mascot = new Label("🦊");
+            mascot.setStyle("-fx-font-size: 46px; -fx-padding: 8px 14px; -fx-background-radius: 18px; -fx-background-color: rgba(255,155,66,0.12);");
+            mascot.setTooltip(new Tooltip("A little KitsuneLink secret…"));
+            mascot.setOnMouseClicked(event -> {
+                mascotClicks++;
+                if (mascotClicks >= 7) {
+                    Preferences.userNodeForPackage(MainWindow.class).putBoolean("foxThemeUnlocked", true);
+                    win.setStatus("Secret fox theme unlocked! Open Settings → Appearance.");
+                    mascotClicks = 0;
+                }
+            });
+            javafx.animation.RotateTransition foxWiggle = new javafx.animation.RotateTransition(Duration.seconds(2.8), mascot);
+            foxWiggle.setFromAngle(-4); foxWiggle.setToAngle(4); foxWiggle.setAutoReverse(true);
+            foxWiggle.setCycleCount(javafx.animation.Animation.INDEFINITE); foxWiggle.play();
+            HBox hero = new HBox(16, mascot, heroCopy);
             hero.setAlignment(Pos.CENTER_LEFT);
             hero.getStyleClass().add("dashboard-hero");
             VBox livePanel = new VBox(10, liveHeading, liveSummary, live);
@@ -277,6 +298,17 @@ final class DesktopTabs {
                     return when + "   ·   " + direction + " " + label + "   ·   " + peer + "   ·   " + status;
                 }).toList();
                 recent.getItems().setAll(rows);
+                List<Map<String, Object>> completed = items.stream()
+                        .filter(item -> "done".equalsIgnoreCase(UiSupport.str(item, "status"))).toList();
+                completedMetric.setText(Integer.toString(completed.size()));
+                long transferred = completed.stream().mapToLong(item -> UiSupport.num(item, "total")).sum();
+                bytesMetric.setText(UiSupport.size(transferred));
+                double measuredBest = completed.stream().mapToDouble(item -> UiSupport.decimal(item, "avgSpeed")).max().orElse(0);
+                Preferences prefs = Preferences.userNodeForPackage(MainWindow.class);
+                double record = Math.max(prefs.getDouble("stats.bestSpeedBytesPerSecond", 0), measuredBest);
+                if (record > prefs.getDouble("stats.bestSpeedBytesPerSecond", 0))
+                    prefs.putDouble("stats.bestSpeedBytesPerSecond", record);
+                speedRecordMetric.setText(record > 0 ? UiSupport.speed(record) : "—");
             }, ex -> win.setStatus("Recent activity unavailable: " + MainWindow.shortError(ex)));
         }
     }
@@ -1542,7 +1574,9 @@ final class DesktopTabs {
             name.setPrefColumnCount(36); folder.setPrefColumnCount(36);
             Button browse = button("Browse…", () -> { Path p = UiSupport.chooseFolder(win.stage(), "Choose where received files are saved", folder.getText()); if (p != null) folder.setText(p.toString()); });
             HBox pathRow = new HBox(8, folder, browse); HBox.setHgrow(folder, Priority.ALWAYS);
-            theme.getItems().addAll("System", "Light", "Dark", "Black"); theme.setValue("System");
+            theme.getItems().addAll("System", "Light", "Dark", "Black");
+            if (Preferences.userNodeForPackage(MainWindow.class).getBoolean("foxThemeUnlocked", false)) theme.getItems().add("Fox");
+            theme.setValue("System");
             theme.valueProperty().addListener((o, a, b) -> applyAppearance());
             accent.setTooltip(new Tooltip("Choose your own interface accent colour"));
             accent.setOnAction(e -> applyAppearance());
@@ -1633,7 +1667,7 @@ final class DesktopTabs {
             long scheduledKB = UiSupport.num(me, "bandwidthScheduleLimitKB");
             scheduleSpeed.setText(String.format(Locale.ROOT, "%.2f", scheduledKB / 1024.0).replaceAll("\\.?0+$", ""));
             try { accent.setValue(javafx.scene.paint.Color.web(win.savedAccent())); } catch (IllegalArgumentException ignored) { accent.setValue(javafx.scene.paint.Color.web("#168F83")); }
-            theme.setValue(switch (win.themeChoice()) { case "dark" -> "Dark"; case "black" -> "Black"; case "light" -> "Light"; default -> "System"; });
+            theme.setValue(switch (win.themeChoice()) { case "dark" -> "Dark"; case "black" -> "Black"; case "light" -> "Light"; case "fox" -> "Fox"; default -> "System"; });
             loaded = true;
         }
         private void applyAppearance() {
