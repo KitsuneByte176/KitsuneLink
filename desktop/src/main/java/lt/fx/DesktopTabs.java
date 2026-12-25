@@ -1217,6 +1217,7 @@ final class DesktopTabs {
         private final CheckBox autoCopy = new CheckBox("Copy incoming text to my clipboard automatically");
         private final CheckBox autoSend = new CheckBox("Automatically send clipboard changes to the selected device");
         private String lastAutoSent = null;
+        private boolean copyingIncoming = false;
         private final Preferences prefs = Preferences.userNodeForPackage(ClipboardTab.class);
         private final Set<String> seen = new HashSet<>();
         private boolean firstState = true;
@@ -1266,21 +1267,26 @@ final class DesktopTabs {
                     String id = UiSupport.str(t, "id");
                     if (seen.add(id) && UiSupport.str(t, "dir").equals("in")) {
                         win.setStatus("Text received from " + UiSupport.str(t, "peerName"));
-                        if (autoCopy.isSelected()) win.async(() -> win.client.get("/api/text/get", Map.of("id", id)), result -> {
-                            String received = UiSupport.str(result, "text");
-                            lastAutoSent = received;
-                            UiSupport.copy(received);
-                        });
+                        if (autoCopy.isSelected()) {
+                            copyingIncoming = true;
+                            win.async(() -> win.client.get("/api/text/get", Map.of("id", id)), result -> {
+                                String received = UiSupport.str(result, "text");
+                                lastAutoSent = received;
+                                UiSupport.copy(received);
+                                copyingIncoming = false;
+                            }, ex -> copyingIncoming = false);
+                        }
                     }
                 }
             }
-            if (autoSend.isSelected() && peer.getValue() != null) {
+            if (autoSend.isSelected() && !copyingIncoming && peer.getValue() != null) {
                 String clipboard = Clipboard.getSystemClipboard().getString();
                 if (clipboard != null && !clipboard.isBlank() && clipboard.length() <= 200_000 && !clipboard.equals(lastAutoSent)) {
                     lastAutoSent = clipboard;
                     String peerId = UiSupport.str(peer.getValue(), "id");
+                    String peerName = UiSupport.str(peer.getValue(), "name");
                     win.async(() -> win.client.post("/api/text/send", body("peerId", peerId, "text", clipboard)),
-                            result -> win.setStatus("Clipboard synced to " + UiSupport.str(peer.getValue(), "name")),
+                            result -> win.setStatus("Clipboard synced to " + peerName),
                             ex -> win.setStatus("Clipboard sync failed: " + MainWindow.shortError(ex)));
                 }
             }
