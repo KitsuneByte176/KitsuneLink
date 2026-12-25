@@ -184,7 +184,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-files
-          find release-assets -type f \\( -name 'KitsuneLink-Setup-*.exe' -o -name 'KitsuneLink-*-amd64.deb' -o -name 'KitsuneLink-*-macOS.dmg' \\) -exec cp {} release-files/ \\;
+          find release-assets -type f -name 'KitsuneLink-Setup-*.exe' -exec cp {} release-files/ ';'
+          find release-assets -type f -name 'KitsuneLink-*-amd64.deb' -exec cp {} release-files/ ';'
+          find release-assets -type f -name 'KitsuneLink-*-macOS.dmg' -exec cp {} release-files/ ';'
           test -n "$(find release-files -type f -print -quit)"
           cd release-files
           sha256sum KitsuneLink-* > SHA256SUMS.txt
