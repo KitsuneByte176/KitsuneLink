@@ -383,13 +383,20 @@ public final class Config {
 
     @SuppressWarnings("unchecked")
     public synchronized String addShare(String name, Path path) {
+        return addShare(name, path, 0L);
+    }
+
+    /** expiresAtMillis is an absolute epoch timestamp; zero means no expiry. */
+    @SuppressWarnings("unchecked")
+    public synchronized String addShare(String name, Path path, long expiresAtMillis) {
+        if (expiresAtMillis < 0) throw new IllegalArgumentException("Share expiry cannot be negative");
         List<Object> l = (List<Object>) d.get("shares");
         Set<String> used = new HashSet<>();
         for (Object o : l) if (o instanceof Map<?, ?> m) used.add(String.valueOf(m.get("name")));
         String base = cleanName(name, "Shared").replace('/', '_').replace('\\', '_');
         String n = base;
         for (int i = 2; used.contains(n); i++) n = base + " (" + i + ")";
-        l.add(Json.map("name", n, "path", path.toAbsolutePath().toString()));
+        l.add(Json.map("name", n, "path", path.toAbsolutePath().toString(), "expiresAt", expiresAtMillis));
         save();
         return n;
     }
@@ -398,6 +405,8 @@ public final class Config {
     public synchronized boolean shareAllowsPeer(String name, String peerId) {
         for (Map<String, Object> share : shares()) {
             if (!name.equals(String.valueOf(share.get("name")))) continue;
+            long expiry = share.get("expiresAt") instanceof Number n ? n.longValue() : 0L;
+            if (expiry > 0 && System.currentTimeMillis() >= expiry) return false;
             Object raw = share.get("allowedPeers");
             if (!(raw instanceof List<?> allowed) || allowed.isEmpty()) return true;
             return allowed.stream().anyMatch(x -> x instanceof String id && id.equals(peerId));
