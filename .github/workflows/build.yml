@@ -84,7 +84,10 @@ jobs:
         shell: bash
         run: bash scripts/package-app-image.sh
       - name: Generate release manifest and SHA-256 checksums
-        run: python scripts/write-release-manifest.py desktop/target/dist/KitsuneLink
+        run: |
+          APP_IMAGE="desktop/target/dist/KitsuneLink"
+          if [ -d "${APP_IMAGE}.app" ]; then APP_IMAGE="${APP_IMAGE}.app"; fi
+          python scripts/write-release-manifest.py "$APP_IMAGE"
       - name: Upload platform app-image
         uses: actions/upload-artifact@v4
         with:
