@@ -20,7 +20,7 @@ Install Flutter stable, then from this directory run:
 
 ```sh
 flutter pub get
-dart format --output=none --set-exit-if-changed lib test
+dart format lib test
 flutter analyze
 flutter test
 ```
