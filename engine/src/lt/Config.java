@@ -113,6 +113,11 @@ public final class Config {
             d.put("downloadDir", Paths.get(System.getProperty("user.home"), "Downloads", "KitsuneLink").toString());
             changed = true;
         }
+        if (!(d.get("receiveOrganization") instanceof String mode)
+                || !Set.of("sender", "type", "flat").contains(mode)) {
+            d.put("receiveOrganization", "sender");
+            changed = true;
+        }
         if (!(d.get("shares") instanceof List)) { d.put("shares", new ArrayList<>()); changed = true; }
         if (!(d.get("peers") instanceof Map)) { d.put("peers", new LinkedHashMap<String, Object>()); changed = true; }
         if (!(d.get("blockedPeers") instanceof List)) { d.put("blockedPeers", new ArrayList<String>()); changed = true; }
@@ -355,6 +360,17 @@ public final class Config {
     public synchronized void setNotifications(boolean b) { d.put("notifications", b); save(); }
     public synchronized Path downloadDir() { return Paths.get((String) d.get("downloadDir")); }
     public synchronized void setDownloadDir(Path p) { d.put("downloadDir", p.toAbsolutePath().toString()); save(); }
+    /** Incoming-file organization: sender (legacy default), type, or flat. */
+    public synchronized String receiveOrganization() {
+        Object value = d.get("receiveOrganization");
+        return value instanceof String mode && Set.of("sender", "type", "flat").contains(mode) ? mode : "sender";
+    }
+    public synchronized void setReceiveOrganization(String mode) {
+        if (!Set.of("sender", "type", "flat").contains(mode))
+            throw new IllegalArgumentException("Receive organization must be sender, type, or flat");
+        d.put("receiveOrganization", mode);
+        save();
+    }
 
     // ---------- shares ----------
 
