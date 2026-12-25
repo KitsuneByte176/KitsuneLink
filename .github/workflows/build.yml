@@ -61,6 +61,19 @@ jobs:
           java-version: '21'
       - name: Validate source and version consistency
         run: bash scripts/release-preflight.sh
+      - name: Validate branded app icons
+        run: |
+          python scripts/generate-icons.py
+          python - <<'PY'
+          from pathlib import Path
+          root = Path("desktop/target/branding")
+          checks = {"KitsuneLink.png": bytes.fromhex("89504e470d0a1a0a"), "KitsuneLink.ico": bytes.fromhex("00000100"), "KitsuneLink.icns": b"icns"}
+          for name, magic in checks.items():
+              if not (root / name).read_bytes().startswith(magic):
+                  raise SystemExit(f"Invalid generated icon: {name}")
+          print("PNG, ICO and ICNS branding assets validated")
+          PY
+
 
   app-image-packaging:
     name: Native app-image (${{ matrix.os }})
