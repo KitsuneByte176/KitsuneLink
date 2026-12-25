@@ -126,6 +126,7 @@ public final class Server {
                                 ch.close();
                                 return;
                             }
+                            SecureChannel.forgetCode(oneTimeCode);
                             peerValidated = true;
                         }
                     }
