@@ -33,6 +33,12 @@ case "$TYPE" in
     ;;
 esac
 
+python scripts/generate-icons.py
+case "$TYPE" in
+  exe|msi) ICON="$ROOT/desktop/target/branding/KitsuneLink.ico" ;;
+  dmg|pkg) ICON="$ROOT/desktop/target/branding/KitsuneLink.icns" ;;
+  *) ICON="$ROOT/desktop/target/branding/KitsuneLink.png" ;;
+esac
 mvn --batch-mode --no-transfer-progress -f desktop/pom.xml clean package -DskipTests
 INPUT="$ROOT/desktop/target/app-input"
 mkdir -p "$INPUT"
@@ -71,4 +77,19 @@ case "$TYPE" in
     ;;
 esac
 jpackage "${ARGS[@]}"
-echo "Created KitsuneLink $VERSION $TYPE package(s) under desktop/target/dist"
+DIST="$ROOT/desktop/target/dist"
+case "$TYPE" in
+  exe) SOURCE="$(find "$DIST" -maxdepth 1 -type f -iname "*.exe" -print -quit)"; TARGET="$DIST/KitsuneLink-Setup-$VERSION.exe" ;;
+  msi) SOURCE="$(find "$DIST" -maxdepth 1 -type f -iname "*.msi" -print -quit)"; TARGET="$DIST/KitsuneLink-Setup-$VERSION.msi" ;;
+  deb) SOURCE="$(find "$DIST" -maxdepth 1 -type f -iname "*.deb" -print -quit)"; TARGET="$DIST/KitsuneLink-$VERSION-amd64.deb" ;;
+  dmg) SOURCE="$(find "$DIST" -maxdepth 1 -type f -iname "*.dmg" -print -quit)"; TARGET="$DIST/KitsuneLink-$VERSION-macOS.dmg" ;;
+  rpm) SOURCE="$(find "$DIST" -maxdepth 1 -type f -iname "*.rpm" -print -quit)"; TARGET="$DIST/KitsuneLink-$VERSION-x86_64.rpm" ;;
+  *) SOURCE=""; TARGET="" ;;
+esac
+if [[ -n "$TARGET" ]]; then
+  [[ -n "$SOURCE" && -f "$SOURCE" ]] || { echo "jpackage did not produce the expected $TYPE installer" >&2; exit 1; }
+  [[ "$SOURCE" == "$TARGET" ]] || mv "$SOURCE" "$TARGET"
+  echo "Installer ready: $TARGET"
+else
+  echo "Created KitsuneLink $VERSION $TYPE package(s) under $DIST"
+fi
