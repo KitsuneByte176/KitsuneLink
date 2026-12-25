@@ -51,7 +51,7 @@ void main() {
   test('rejects malformed saved pairing credentials', () async {
     final storage = MemorySecretStore();
     storage.values['kitsunelink.peer-code.v1.desktop-4'] = 'too-short';
-    expect(() => SecureIdentityStore(storage).readPeerCode('desktop-4'),
+    await expectLater(SecureIdentityStore(storage).readPeerCode('desktop-4'),
         throwsA(isA<StateError>()));
   });
 
