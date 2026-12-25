@@ -6,6 +6,10 @@ import lt.net.SecureChannel;
 import lt.net.Server;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.Inet4Address;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.file.Files;
@@ -78,6 +82,7 @@ public final class Engine {
     public final Map<String, RawRoute> raws = new ConcurrentHashMap<>();
     private final Map<String, Supplier<Object>> stateParts = new LinkedHashMap<>();
     private final List<Feature> features = new ArrayList<>();
+    private final Map<String, Long> lastPokeAt = new ConcurrentHashMap<>();
     private Server server;
     private ApiServer api;
 
@@ -107,6 +112,18 @@ public final class Engine {
                 new ThreadPoolExecutor.CallerRunsPolicy());
         this.throttle = new Throttle(cfg);
         this.scheduler = Executors.newScheduledThreadPool(1, daemon);
+    }
+
+    static byte[] wakeOnLanPacket(String mac) {
+        if (mac == null || !mac.matches("(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12}"))
+            throw new IllegalArgumentException("Enter a MAC address like AA:BB:CC:DD:EE:FF");
+        String hex = mac.replace(":", "").replace("-", "");
+        byte[] address = new byte[6];
+        for (int i = 0; i < 6; i++) address[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        byte[] packet = new byte[102];
+        Arrays.fill(packet, 0, 6, (byte) 0xFF);
+        for (int i = 0; i < 16; i++) System.arraycopy(address, 0, packet, 6 + i * 6, 6);
+        return packet;
     }
 
     private static RuntimeDiagnosticsHistory createRuntimeHistory(Path home) {
@@ -236,16 +253,40 @@ public final class Engine {
                 ch.close();
                 throw new IOException("Device identity key changed. Connection rejected; verify the device before re-pairing.");
             }
+            if (cfg.peerPairingConfirmationPending(peerId)) {
+                ch.sendJson(Json.map("op", "pairing.confirm"));
+                Map<String, Object> confirmation = ch.recvJson();
+                String confirmationError = Json.str(confirmation, "error", "");
+                if (confirmationError.startsWith("One-time pairing requires encryption")) {
+                    ch.close();
+                    throw new IOException(confirmationError);
+                }
+                if (confirmationError.startsWith("The one-time pairing code")) {
+                    ch.close();
+                    throw new ApiError(409, confirmationError);
+                }
+                String permanentCode = Json.str(confirmation, "permanentCode", "");
+                cfg.completePeerPairing(peerId, Json.bool(confirmation, "ok", false) ? permanentCode : null);
+                SecureChannel.forgetCode(code);
+            }
             p.failed = false;
             if (p.manual) p.lastSeen = System.currentTimeMillis();
             return ch;
+        } catch (ApiError e) {
+            closeQuietly(s);
+            throw e;
         } catch (SecureChannel.AuthException e) {
             closeQuietly(s);
             throw new ApiError(401, "Wrong pairing code for " + p.name + ". Check the code shown on that device.");
         } catch (IOException e) {
             closeQuietly(s);
-            p.failed = true;
-            throw new ApiError(502, "Can't reach " + p.name + " (" + e.getMessage() + ")");
+            boolean needsEncryption = e.getMessage() != null && e.getMessage().startsWith("One-time pairing requires encryption");
+            p.failed = !needsEncryption;
+            throw new ApiError(needsEncryption ? 400 : 502,
+                    needsEncryption ? e.getMessage() : "Can't reach " + p.name + " (" + e.getMessage() + ")");
+        } catch (RuntimeException e) {
+            closeQuietly(s);
+            throw new IOException("Could not finalize secure device pairing", e);
         }
     }
 
@@ -269,17 +310,27 @@ public final class Engine {
     // ---------- state shown in the window ----------
 
     public Map<String, Object> selfInfo() {
+        String temporaryCode = cfg.oneTimeCode();
+        long temporaryCodeExpiry = cfg.oneTimeCodeExpiresAt();
         return Json.map(
                 "id", cfg.deviceId(),
                 "name", cfg.deviceName(),
                 "identityFingerprint", Config.fingerprint(cfg.deviceKeyPair().getPublic().getEncoded()),
                 "code", Config.formatCode(cfg.code()),
+                "oneTimeCode", temporaryCode == null || temporaryCodeExpiry == 0 ? "" : Config.formatCode(temporaryCode),
+                "oneTimeCodeExpiresAt", temporaryCodeExpiry,
+                "oneTimeCodeReservedBy", cfg.oneTimeCodeReservedBy() == null ? "" : cfg.oneTimeCodeReservedBy(),
                 "encryption", cfg.encryption(),
                 "autoAccept", cfg.autoAccept(),
                 "notifications", cfg.notifications(),
                 "speedLimitKB", cfg.speedLimitKB(),
                 "maxConcurrent", cfg.maxConcurrent(),
                 "downloadDir", cfg.downloadDir().toString(),
+                "receiveOrganization", cfg.receiveOrganization(),
+                "bandwidthScheduleEnabled", cfg.bandwidthScheduleEnabled(),
+                "bandwidthScheduleStart", cfg.bandwidthScheduleStart(),
+                "bandwidthScheduleEnd", cfg.bandwidthScheduleEnd(),
+                "bandwidthScheduleLimitKB", cfg.bandwidthScheduleLimitKB(),
                 "tcpPort", tcpPort,
                 "discoveryPort", discoveryPort,
                 "version", VERSION);
@@ -292,7 +343,7 @@ public final class Engine {
                 "id", p.id, "name", p.name, "displayName", alias.isBlank() ? p.name : alias,
                 "host", p.host, "port", p.port, "platform", p.platform, "online", peers.online(p),
                 "lastSeen", p.lastSeen, "hasCode", cfg.peerCode(p.id) != null, "blocked", cfg.peerBlocked(p.id), "manual", p.manual,
-                "alias", alias, "group", profile.getOrDefault("group", ""),
+                "alias", alias, "group", profile.getOrDefault("group", ""), "icon", profile.getOrDefault("icon", "💻"),
                 "favorite", profile.getOrDefault("favorite", false),
                 "autoAccept", profile.getOrDefault("autoAccept", false),
                 "allowReceive", profile.getOrDefault("allowReceive", true),
@@ -356,10 +407,90 @@ public final class Engine {
     // ---------- core HTTP routes ----------
 
     private void registerCore() {
+        registerOp("pairing.confirm", (session, req) -> {
+            if (session.ch.authenticatedWithOneTimeCode()) {
+                String temporary = cfg.oneTimeCode();
+                if (!cfg.consumeOneTimeCode(temporary, session.ch.peerId)) {
+                    session.ch.sendJson(Json.map("ok", false, "error", "The one-time pairing code expired or was already consumed."));
+                    return;
+                }
+                SecureChannel.forgetCode(temporary);
+                session.ch.sendJson(Json.map("ok", true, "permanentCode", cfg.code()));
+            } else {
+                session.ch.sendJson(Json.map("ok", true));
+            }
+        });
         registerOp("diag.ping", (session, req) -> {
             String nonce = Json.str(req, "nonce", "");
             if (nonce.isBlank() || nonce.length() > 96) throw new IOException("Invalid diagnostic ping nonce");
             session.ch.sendJson(Json.map("ok", true, "op", "diag.pong", "nonce", nonce));
+        });
+        registerOp("diag.poke", (session, req) -> {
+            String nonce = Json.str(req, "nonce", "");
+            if (nonce.isBlank() || nonce.length() > 96) throw new IOException("Invalid poke nonce");
+            notifyUser("KitsuneLink poke", session.ch.peerName + " sent you a friendly poke.", false);
+            session.ch.sendJson(Json.map("ok", true, "op", "diag.poked", "nonce", nonce));
+        });
+        registerOp("diag.speed", (session, req) -> {
+            if (!session.ch.encrypted) throw new IOException("Speed test requires an encrypted connection");
+            long expected = Json.num(req, "bytes", -1);
+            if (expected < 65_536 || expected > (8L << 20)) throw new IOException("Invalid speed-test payload size");
+            long received = 0;
+            while (received < expected) {
+                SecureChannel.Frame frame = session.ch.recv();
+                if (frame.type() != SecureChannel.T_DATA || frame.body().length == 0 || received > expected - frame.body().length)
+                    throw new IOException("Invalid speed-test data frame");
+                received += frame.body().length;
+            }
+            session.ch.sendJson(Json.map("ok", true, "op", "diag.speed.done", "bytes", received));
+        });
+        registerRoute("POST", "/api/network/poke", r -> {
+            String peerId = Json.str(r.body, "peerId", "");
+            Peers.Peer peer = peers.get(peerId);
+            if (peer == null || cfg.peerCode(peerId) == null || cfg.peerBlocked(peerId))
+                throw new ApiError(403, "Choose a paired, trusted device");
+            long now = System.currentTimeMillis(), previous = lastPokeAt.getOrDefault(peerId, 0L);
+            if (now - previous < 30_000) throw new ApiError(429, "Wait 30 seconds before poking this device again");
+            String nonce = UUID.randomUUID().toString();
+            try (SecureChannel ch = open(peerId)) {
+                if (!ch.encrypted) throw new ApiError(409, "Pokes require an encrypted connection");
+                ch.sendJson(Json.map("op", "diag.poke", "nonce", nonce));
+                Map<String, Object> response = ch.recvJson();
+                if (!Json.bool(response, "ok", false) || !"diag.poked".equals(Json.str(response, "op", "")) || !nonce.equals(Json.str(response, "nonce", "")))
+                    throw new IOException("Invalid poke response");
+                lastPokeAt.put(peerId, now);
+                return Json.map("ok", true, "peer", peer.name);
+            } catch (ApiError ex) { throw ex; }
+            catch (Exception ex) { throw new ApiError(502, "Could not poke that device: " + ex.getMessage()); }
+        });
+        registerRoute("POST", "/api/network/speed-test", r -> {
+            String peerId = Json.str(r.body, "peerId", "");
+            int bytes = (int) Json.num(r.body, "bytes", 4L << 20);
+            if (bytes < 65_536 || bytes > (8 << 20)) throw new ApiError(400, "Speed test size must be between 64 KiB and 8 MiB");
+            Peers.Peer peer = peers.get(peerId);
+            if (peer == null || cfg.peerCode(peerId) == null || cfg.peerBlocked(peerId))
+                throw new ApiError(403, "Choose a paired, trusted device");
+            byte[] payload = new byte[bytes];
+            new SecureRandom().nextBytes(payload);
+            long started = System.nanoTime();
+            try (SecureChannel ch = open(peerId)) {
+                if (!ch.encrypted) throw new ApiError(409, "Speed test requires an encrypted connection");
+                ch.sendJson(Json.map("op", "diag.speed", "bytes", bytes));
+                int chunk = 256 * 1024;
+                for (int offset = 0; offset < payload.length; offset += chunk) {
+                    int count = Math.min(chunk, payload.length - offset);
+                    ch.send(SecureChannel.T_DATA, payload, offset, count);
+                }
+                Map<String, Object> response = ch.recvJson();
+                long elapsedNanos = Math.max(1, System.nanoTime() - started);
+                if (!Json.bool(response, "ok", false) || !"diag.speed.done".equals(Json.str(response, "op", "")) || Json.num(response, "bytes", -1) != bytes)
+                    throw new IOException("Invalid speed-test response");
+                double mibPerSecond = bytes * 1_000_000_000.0 / elapsedNanos / (1024.0 * 1024.0);
+                return Json.map("ok", true, "peer", peer.name, "bytes", bytes,
+                        "elapsedMillis", elapsedNanos / 1_000_000.0, "mibPerSecond", mibPerSecond,
+                        "measurement", "Encrypted one-way upload throughput including connection setup and remote processing");
+            } catch (ApiError ex) { throw ex; }
+            catch (Exception ex) { throw new ApiError(502, "Speed test failed: " + ex.getMessage()); }
         });
         registerRoute("POST", "/api/diagnostics/peer-quality", r -> {
             String peerId = Json.str(r.body, "peerId", "");
@@ -410,6 +541,18 @@ public final class Engine {
             if (r.body.get("notifications") instanceof Boolean b) cfg.setNotifications(b);
             if (r.body.get("speedLimitKB") instanceof Number n) cfg.setSpeedLimitKB(n.longValue());
             if (r.body.get("maxConcurrent") instanceof Number n) cfg.setMaxConcurrent(n.intValue());
+            if (r.body.get("receiveOrganization") instanceof String mode) {
+                try { cfg.setReceiveOrganization(mode); }
+                catch (IllegalArgumentException ex) { throw new ApiError(400, ex.getMessage()); }
+            }
+            if (r.body.containsKey("bandwidthScheduleEnabled")) {
+                try {
+                    cfg.setBandwidthSchedule(Json.bool(r.body, "bandwidthScheduleEnabled", false),
+                            Json.str(r.body, "bandwidthScheduleStart", "22:00"),
+                            Json.str(r.body, "bandwidthScheduleEnd", "07:00"),
+                            Json.num(r.body, "bandwidthScheduleLimitKB", 512));
+                } catch (RuntimeException ex) { throw new ApiError(400, "Invalid bandwidth schedule: " + ex.getMessage()); }
+            }
             if (r.body.get("downloadDir") instanceof String dir && !dir.isBlank()) {
                 Path p = Paths.get(dir).toAbsolutePath();
                 try {
@@ -420,6 +563,37 @@ public final class Engine {
                 cfg.setDownloadDir(p);
             }
             return selfInfo();
+        });
+
+        registerRoute("POST", "/api/network/wake", r -> {
+            String mac = Json.str(r.body, "mac", "");
+            String broadcast = Json.str(r.body, "broadcast", "255.255.255.255");
+            byte[] packet;
+            try { packet = wakeOnLanPacket(mac); }
+            catch (IllegalArgumentException ex) { throw new ApiError(400, ex.getMessage()); }
+            try {
+                if (!broadcast.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))
+                    throw new ApiError(400, "Enter a numeric IPv4 broadcast address");
+                String[] octets = broadcast.split("\\.");
+                for (String octet : octets) if (Integer.parseInt(octet) > 255)
+                    throw new ApiError(400, "Enter a valid IPv4 broadcast address");
+                InetAddress target = InetAddress.getByName(broadcast);
+                if (!(target instanceof Inet4Address) || target.isMulticastAddress() || target.isLoopbackAddress())
+                    throw new ApiError(400, "Enter a valid IPv4 broadcast address");
+                try (DatagramSocket socket = new DatagramSocket()) {
+                    socket.setBroadcast(true);
+                    socket.send(new DatagramPacket(packet, packet.length, target, 9));
+                }
+            } catch (ApiError ex) { throw ex; }
+            catch (IOException ex) { throw new ApiError(502, "Could not send Wake-on-LAN packet: " + ex.getMessage()); }
+            cfg.securityEvent("wake_on_lan_sent", "", "Sent a Wake-on-LAN packet to " + mac);
+            return Json.map("ok", true);
+        });
+
+        registerRoute("POST", "/api/code/one-time", r -> {
+            String value = cfg.generateOneTimeCode();
+            return Json.map("ok", true, "oneTimeCode", Config.formatCode(value),
+                    "expiresAt", cfg.oneTimeCodeExpiresAt(), "expiresInSeconds", 300);
         });
 
         registerRoute("POST", "/api/code/regenerate", r -> {
@@ -480,6 +654,9 @@ public final class Engine {
             String group = Json.str(r.body, "group", "");
             if (alias.length() > 64 || group.length() > 48)
                 throw new ApiError(400, "Device alias or group is too long");
+            String icon = Json.str(r.body, "icon", "");
+            if (!Set.of("", "💻","🖥️","📱","💼","🏠","🦊","🖥","🎮","📦","✨").contains(icon))
+                throw new ApiError(400, "Choose a supported device icon");
             boolean allowReceive = Json.bool(r.body, "allowReceive", true);
             boolean allowBrowse = Json.bool(r.body, "allowBrowse", true);
             boolean allowDownload = Json.bool(r.body, "allowDownload", allowBrowse);
@@ -489,7 +666,7 @@ public final class Engine {
             boolean autoAccept = Json.bool(r.body, "autoAccept", false);
             if (autoAccept && (!allowReceive || cfg.peerCode(id) == null))
                 throw new ApiError(409, "Pair the device and allow incoming transfers before enabling automatic acceptance");
-            cfg.updatePeerProfile(id, alias, group, Json.bool(r.body, "favorite", false), autoAccept);
+            cfg.updatePeerProfile(id, alias, group, Json.bool(r.body, "favorite", false), autoAccept, icon);
             cfg.updatePeerPermissions(id, allowReceive, allowBrowse, allowDownload, allowUpload, allowClipboard, allowSyncDelete);
             return peerInfo(peers.get(id));
         });

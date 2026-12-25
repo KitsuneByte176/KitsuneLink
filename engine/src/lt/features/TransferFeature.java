@@ -91,6 +91,7 @@ public final class TransferFeature implements Feature {
         loadResumes();
         e.registerOp("offer", this::handleOffer);
         e.registerRoute("POST", "/api/send", this::apiSend);
+        e.registerRoute("POST", "/api/send/all", this::apiSendAll);
         e.registerRoute("POST", "/api/incoming/decide", this::apiDecide);
         e.registerRoute("POST", "/api/transfers/cancel", this::apiCancel);
         e.registerRoute("POST", "/api/transfers/first", r -> {
@@ -123,7 +124,7 @@ public final class TransferFeature implements Feature {
         final long created = System.currentTimeMillis();
         volatile String label = "", status = "pending", error = "", current = "", savedTo = "";
         volatile long total, done, finished;
-        volatile int files, filesDone;
+        volatile int files, filesDone, duplicates;
         volatile double speed;
         volatile boolean cancelled, encrypted;
         volatile SecureChannel ch;
@@ -184,7 +185,7 @@ public final class TransferFeature implements Feature {
             return Json.map(
                     "id", id, "direction", direction, "peerId", peerId, "peerName", peerName,
                     "label", label, "status", status, "error", error, "current", current,
-                    "total", total, "done", done, "files", files, "filesDone", filesDone,
+                    "total", total, "done", done, "files", files, "filesDone", filesDone, "duplicates", duplicates,
                     "speed", speed, "avgSpeed", done * 1000.0 / elapsed,
                     "encrypted", encrypted, "created", created, "finished", finished, "attempt", attempt, "queuePos", queuePos,
                     "canRetry", direction.equals("send") && finished > 0 && sendPaths != null
@@ -213,6 +214,7 @@ public final class TransferFeature implements Feature {
     /** What the receiver remembers about a transfer that broke, so it can be continued. */
     static final class Resume {
         final Path base;
+        final String organization;
         final Map<String, String> topMap = new HashMap<>();   // top-level names chosen on the first try
         final Map<String, Long> done = new HashMap<>();       // files that arrived complete (path -> size)
         final Map<String, String> doneHashes = new HashMap<>(); // verified content identity for completed files
@@ -221,7 +223,11 @@ public final class TransferFeature implements Feature {
         volatile Transfer active;
         volatile long expires = Long.MAX_VALUE;
 
-        Resume(Path base) { this.base = base; }
+        Resume(Path base) { this(base, "sender"); }
+        Resume(Path base, String organization) {
+            this.base = base;
+            this.organization = Set.of("sender", "type", "flat").contains(organization) ? organization : "sender";
+        }
 
         boolean canReuseCompleted(String rel, long size, String expectedHash, Path destination) throws IOException, NoSuchAlgorithmException {
             Long oldSize = done.get(rel);
@@ -275,7 +281,7 @@ public final class TransferFeature implements Feature {
             Resume r = entry.getValue();
             long savedExpiry = r.active != null && r.active.active()
                     ? System.currentTimeMillis() + RESUME_TTL_MS : r.expires;
-            saved.add(Json.map("key", entry.getKey(), "base", r.base.toString(), "expires", savedExpiry,
+            saved.add(Json.map("key", entry.getKey(), "base", r.base.toString(), "organization", r.organization, "expires", savedExpiry,
                     "topMap", new LinkedHashMap<>(r.topMap), "done", new LinkedHashMap<>(r.done),
                     "doneHashes", new LinkedHashMap<>(r.doneHashes),
                     "partialHashes", new LinkedHashMap<>(r.partialHashes)));
@@ -310,7 +316,7 @@ public final class TransferFeature implements Feature {
                 long expires = Json.num(m, "expires", 0);
                 // Restrict recovery roots to direct children of the configured download directory.
                 if (key.isBlank() || expires <= now || !downloads.equals(base.getParent())) continue;
-                Resume r = new Resume(base);
+                Resume r = new Resume(base, Json.str(m, "organization", "sender"));
                 r.expires = expires;
                 copyStringMap(m.get("topMap"), r.topMap);
                 copyLongMap(m.get("done"), r.done);
@@ -396,6 +402,25 @@ public final class TransferFeature implements Feature {
         remember(t);
         e.pool.submit(() -> runSend(t, paths));
         return Json.map("id", t.id);
+    }
+
+    private Object apiSendAll(Engine.Req r) {
+        List<Path> paths = new ArrayList<>();
+        for (Object o : Json.list(r.body, "paths")) if (o instanceof String value && !value.isBlank()) paths.add(Paths.get(value));
+        if (paths.isEmpty()) throw new Engine.ApiError(400, "Nothing to send");
+        for (Path path : paths) if (!Files.exists(path)) throw new Engine.ApiError(400, "Not found: " + path);
+        List<Object> queued = new ArrayList<>();
+        for (Peers.Peer peer : e.peers.all()) {
+            if (!e.peers.online(peer) || e.cfg.peerCode(peer.id) == null || e.cfg.peerBlocked(peer.id)) continue;
+            Transfer transfer = new Transfer("send", peer.id, peer.name);
+            transfer.label = paths.size() == 1 ? (paths.get(0).getFileName() == null ? paths.get(0).toString() : paths.get(0).getFileName().toString()) : paths.size() + " items";
+            transfer.sendPaths = List.copyOf(paths);
+            remember(transfer);
+            e.pool.submit(() -> runSend(transfer, paths));
+            queued.add(Json.map("id", transfer.id, "peerId", peer.id, "peerName", peer.name));
+        }
+        if (queued.isEmpty()) throw new Engine.ApiError(409, "No paired devices are online");
+        return Json.map("ok", true, "queued", queued.size(), "transfers", queued);
     }
 
     private Object apiDecide(Engine.Req r) {
@@ -660,6 +685,12 @@ public final class TransferFeature implements Feature {
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    static boolean isDuplicateFile(Path existing, long expectedSize, String expectedHash) throws IOException, NoSuchAlgorithmException {
+        return expectedHash != null && expectedHash.matches("[0-9a-fA-F]{64}")
+                && Files.isRegularFile(existing) && Files.size(existing) == expectedSize
+                && expectedHash.equalsIgnoreCase(sha256(existing));
+    }
+
     // ================= receiving =================
 
     private void handleOffer(Engine.Session s, Map<String, Object> req) throws Exception {
@@ -740,9 +771,13 @@ public final class TransferFeature implements Feature {
                 }
                 if (prev != null) transfers.remove(prev);
             } else {
-                Path base = e.cfg.downloadDir().resolve(PathSafe.sanitize(peerName)).toAbsolutePath().normalize();
+                String organization = e.cfg.receiveOrganization();
+                Path root = e.cfg.downloadDir();
+                Path base = (organization.equals("sender") ? root.resolve(PathSafe.sanitize(peerName))
+                        : organization.equals("type") ? root.resolve("By file type") : root)
+                        .toAbsolutePath().normalize();
                 Files.createDirectories(base);
-                ri = new Resume(base);
+                ri = new Resume(base, organization);
                 resumes.put(key, ri);
             }
             ri.active = t;
@@ -768,6 +803,22 @@ public final class TransferFeature implements Feature {
             t.finish();
             finished(t);
         }
+    }
+
+    static String categoryForFileName(String relativePath) {
+        String name = relativePath == null ? "" : relativePath.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        int dot = name.lastIndexOf('.');
+        String ext = dot >= 0 ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+        return switch (ext) {
+            case "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "svg" -> "Images";
+            case "mp4", "mkv", "mov", "avi", "webm", "m4v" -> "Videos";
+            case "mp3", "wav", "flac", "aac", "ogg", "m4a", "opus" -> "Audio";
+            case "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "xls", "xlsx", "ppt", "pptx" -> "Documents";
+            case "zip", "7z", "rar", "tar", "gz", "bz2", "xz" -> "Archives";
+            default -> "Other";
+        };
     }
 
     private void receiveItems(SecureChannel ch, Transfer t, Resume ri, boolean resuming) throws IOException, NoSuchAlgorithmException {
@@ -798,7 +849,9 @@ public final class TransferFeature implements Feature {
             if (files >= t.files || bytes > t.total - size)
                 throw new IOException("Protocol error: transfer exceeds its declared file count or byte total");
             boolean hasIdentity = true;
-            Path dest = PathSafe.target(base, ri.topMap, rel);
+            Path destinationRoot = ri.organization.equals("type")
+                    ? base.resolve(categoryForFileName(rel)) : base;
+            Path dest = PathSafe.target(destinationRoot, ri.topMap, rel);
             Files.createDirectories(dest.getParent());
             Path part = dest.resolveSibling(dest.getFileName() + ".part");
             t.current = rel;
@@ -860,7 +913,12 @@ public final class TransferFeature implements Feature {
                     discard = true; // next try starts this file from zero
                     throw new IOException("File arrived damaged or changed during transfer (checksum mismatch): " + rel);
                 }
-                commitVerifiedPart(part, dest);
+                if (isDuplicateFile(dest, size, receivedHash)) {
+                    Files.deleteIfExists(part);
+                    t.duplicates++;
+                } else {
+                    commitVerifiedPart(part, dest);
+                }
                 ok = true;
             } finally {
                 // On a dropped connection the .part file stays, so the next try can continue from it.

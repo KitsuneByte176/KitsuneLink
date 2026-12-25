@@ -113,6 +113,28 @@ public final class Config {
             d.put("downloadDir", Paths.get(System.getProperty("user.home"), "Downloads", "KitsuneLink").toString());
             changed = true;
         }
+        if (!(d.get("receiveOrganization") instanceof String mode)
+                || !Set.of("sender", "type", "flat").contains(mode)) {
+            d.put("receiveOrganization", "sender");
+            changed = true;
+        }
+        if (!(d.get("bandwidthScheduleEnabled") instanceof Boolean)) { d.put("bandwidthScheduleEnabled", false); changed = true; }
+        if (!(d.get("bandwidthScheduleStart") instanceof String)) { d.put("bandwidthScheduleStart", "22:00"); changed = true; }
+        if (!(d.get("bandwidthScheduleEnd") instanceof String)) { d.put("bandwidthScheduleEnd", "07:00"); changed = true; }
+        if (!(d.get("bandwidthScheduleLimitKB") instanceof Number)) { d.put("bandwidthScheduleLimitKB", 512L); changed = true; }
+        try {
+            java.time.LocalTime start = java.time.LocalTime.parse(String.valueOf(d.get("bandwidthScheduleStart")));
+            java.time.LocalTime end = java.time.LocalTime.parse(String.valueOf(d.get("bandwidthScheduleEnd")));
+            if (start.equals(end)) throw new java.time.DateTimeException("empty schedule");
+        } catch (RuntimeException invalidSchedule) {
+            d.put("bandwidthScheduleStart", "22:00");
+            d.put("bandwidthScheduleEnd", "07:00");
+            d.put("bandwidthScheduleEnabled", false);
+            changed = true;
+        }
+        long scheduledLimit = ((Number) d.get("bandwidthScheduleLimitKB")).longValue();
+        long safeScheduledLimit = Math.max(1L, Math.min(10_000_000L, scheduledLimit));
+        if (scheduledLimit != safeScheduledLimit) { d.put("bandwidthScheduleLimitKB", safeScheduledLimit); changed = true; }
         if (!(d.get("shares") instanceof List)) { d.put("shares", new ArrayList<>()); changed = true; }
         if (!(d.get("peers") instanceof Map)) { d.put("peers", new LinkedHashMap<String, Object>()); changed = true; }
         if (!(d.get("blockedPeers") instanceof List)) { d.put("blockedPeers", new ArrayList<String>()); changed = true; }
@@ -336,6 +358,52 @@ public final class Config {
     public synchronized String deviceName() { return (String) d.get("deviceName"); }
     public synchronized void setDeviceName(String n) { d.put("deviceName", cleanName(n, deviceName())); save(); }
     public synchronized String code() { return (String) d.get("code"); }
+    public synchronized String generateOneTimeCode() {
+        String value;
+        do { value = newCode(); } while (value.equals(code()));
+        d.put("oneTimeCode", value);
+        d.put("oneTimeCodeExpiresAt", System.currentTimeMillis() + 5 * 60_000L);
+        d.remove("oneTimeCodeReservedBy");
+        save();
+        securityEvent("one_time_pairing_code_created", "", "Created a single-use pairing code valid for five minutes");
+        return value;
+    }
+    public synchronized String oneTimeCode() {
+        Object raw = d.get("oneTimeCode"), expiry = d.get("oneTimeCodeExpiresAt");
+        if (!(raw instanceof String value) || !(expiry instanceof Number n) || n.longValue() <= System.currentTimeMillis()) return null;
+        return value;
+    }
+    public synchronized long oneTimeCodeExpiresAt() {
+        return oneTimeCode() == null ? 0L : ((Number) d.get("oneTimeCodeExpiresAt")).longValue();
+    }
+    public synchronized String oneTimeCodeReservedBy() {
+        Object value = d.get("oneTimeCodeReservedBy");
+        return value instanceof String id && !id.isBlank() ? id : null;
+    }
+    public synchronized boolean reserveOneTimeCode(String expected, String peerId) {
+        String active = oneTimeCode();
+        if (active == null || expected == null || peerId == null || peerId.isBlank()
+                || !MessageDigest.isEqual(active.getBytes(StandardCharsets.US_ASCII), expected.getBytes(StandardCharsets.US_ASCII))) return false;
+        String reserved = oneTimeCodeReservedBy();
+        if (reserved != null) return reserved.equals(peerId);
+        d.put("oneTimeCodeReservedBy", peerId);
+        save();
+        securityEvent("one_time_pairing_code_reserved", peerId, "Reserved a temporary pairing code for this device identity");
+        return true;
+    }
+    public synchronized boolean consumeOneTimeCode(String expected, String peerId) {
+        String active = oneTimeCode();
+        if (active == null || expected == null || !MessageDigest.isEqual(
+                active.getBytes(StandardCharsets.US_ASCII), expected.getBytes(StandardCharsets.US_ASCII))) return false;
+        if (peerId != null && !peerId.equals(oneTimeCodeReservedBy())) return false;
+        d.remove("oneTimeCode");
+        d.remove("oneTimeCodeExpiresAt");
+        d.remove("oneTimeCodeReservedBy");
+        save();
+        securityEvent("one_time_pairing_code_consumed", peerId == null ? "" : peerId,
+                "Single-use pairing code was consumed after authenticated pairing confirmation");
+        return true;
+    }
     public synchronized String regenerateCode() {
         d.put("code", newCode()); save();
         securityEvent("pairing_code_regenerated", "", "Local device pairing code was rotated");
@@ -348,6 +416,30 @@ public final class Config {
     /** Speed limit in KB/s for what this PC sends and downloads; 0 = unlimited. */
     public synchronized long speedLimitKB() { return ((Number) d.get("speedLimitKB")).longValue(); }
     public synchronized void setSpeedLimitKB(long kb) { d.put("speedLimitKB", Math.max(0, Math.min(kb, 10_000_000L))); save(); }
+    public synchronized boolean bandwidthScheduleEnabled() { return Boolean.TRUE.equals(d.get("bandwidthScheduleEnabled")); }
+    public synchronized String bandwidthScheduleStart() { return String.valueOf(d.getOrDefault("bandwidthScheduleStart", "22:00")); }
+    public synchronized String bandwidthScheduleEnd() { return String.valueOf(d.getOrDefault("bandwidthScheduleEnd", "07:00")); }
+    public synchronized long bandwidthScheduleLimitKB() { return Math.max(1L, Math.min(10_000_000L, ((Number) d.getOrDefault("bandwidthScheduleLimitKB", 512L)).longValue())); }
+    public synchronized void setBandwidthSchedule(boolean enabled, String start, String end, long limitKB) {
+        java.time.LocalTime a = java.time.LocalTime.parse(start), b = java.time.LocalTime.parse(end);
+        if (a.equals(b)) throw new IllegalArgumentException("Schedule start and end must be different");
+        if (limitKB < 1 || limitKB > 10_000_000L) throw new IllegalArgumentException("Scheduled speed limit must be between 1 and 10000000 KB/s");
+        d.put("bandwidthScheduleEnabled", enabled); d.put("bandwidthScheduleStart", a.toString());
+        d.put("bandwidthScheduleEnd", b.toString()); d.put("bandwidthScheduleLimitKB", limitKB); save();
+    }
+    static boolean isWithinDailyWindow(java.time.LocalTime now, java.time.LocalTime start, java.time.LocalTime end) {
+        if (start.equals(end)) return false;
+        return start.isBefore(end) ? !now.isBefore(start) && now.isBefore(end)
+                : !now.isBefore(start) || now.isBefore(end);
+    }
+    public synchronized long effectiveSpeedLimitKB() {
+        if (bandwidthScheduleEnabled()) {
+            java.time.LocalTime now = java.time.LocalTime.now();
+            if (isWithinDailyWindow(now, java.time.LocalTime.parse(bandwidthScheduleStart()), java.time.LocalTime.parse(bandwidthScheduleEnd())))
+                return bandwidthScheduleLimitKB();
+        }
+        return speedLimitKB();
+    }
     /** How many sends run at the same time (1-8); the rest wait in the queue. */
     public synchronized int maxConcurrent() { return (int) Math.max(1, Math.min(8, ((Number) d.get("maxConcurrent")).longValue())); }
     public synchronized void setMaxConcurrent(int n) { d.put("maxConcurrent", (long) Math.max(1, Math.min(8, n))); save(); }
@@ -355,6 +447,17 @@ public final class Config {
     public synchronized void setNotifications(boolean b) { d.put("notifications", b); save(); }
     public synchronized Path downloadDir() { return Paths.get((String) d.get("downloadDir")); }
     public synchronized void setDownloadDir(Path p) { d.put("downloadDir", p.toAbsolutePath().toString()); save(); }
+    /** Incoming-file organization: sender (legacy default), type, or flat. */
+    public synchronized String receiveOrganization() {
+        Object value = d.get("receiveOrganization");
+        return value instanceof String mode && Set.of("sender", "type", "flat").contains(mode) ? mode : "sender";
+    }
+    public synchronized void setReceiveOrganization(String mode) {
+        if (!Set.of("sender", "type", "flat").contains(mode))
+            throw new IllegalArgumentException("Receive organization must be sender, type, or flat");
+        d.put("receiveOrganization", mode);
+        save();
+    }
 
     // ---------- shares ----------
 
@@ -365,15 +468,31 @@ public final class Config {
         return out;
     }
 
+    public synchronized boolean shareExpired(String name) {
+        for (Map<String, Object> share : shares()) {
+            if (!name.equals(String.valueOf(share.get("name")))) continue;
+            long expiry = share.get("expiresAt") instanceof Number n ? n.longValue() : 0L;
+            return expiry > 0 && System.currentTimeMillis() >= expiry;
+        }
+        return false;
+    }
+
     @SuppressWarnings("unchecked")
     public synchronized String addShare(String name, Path path) {
+        return addShare(name, path, 0L);
+    }
+
+    /** expiresAtMillis is an absolute epoch timestamp; zero means no expiry. */
+    @SuppressWarnings("unchecked")
+    public synchronized String addShare(String name, Path path, long expiresAtMillis) {
+        if (expiresAtMillis < 0) throw new IllegalArgumentException("Share expiry cannot be negative");
         List<Object> l = (List<Object>) d.get("shares");
         Set<String> used = new HashSet<>();
         for (Object o : l) if (o instanceof Map<?, ?> m) used.add(String.valueOf(m.get("name")));
         String base = cleanName(name, "Shared").replace('/', '_').replace('\\', '_');
         String n = base;
         for (int i = 2; used.contains(n); i++) n = base + " (" + i + ")";
-        l.add(Json.map("name", n, "path", path.toAbsolutePath().toString()));
+        l.add(Json.map("name", n, "path", path.toAbsolutePath().toString(), "expiresAt", expiresAtMillis));
         save();
         return n;
     }
@@ -382,6 +501,8 @@ public final class Config {
     public synchronized boolean shareAllowsPeer(String name, String peerId) {
         for (Map<String, Object> share : shares()) {
             if (!name.equals(String.valueOf(share.get("name")))) continue;
+            long expiry = share.get("expiresAt") instanceof Number n ? n.longValue() : 0L;
+            if (expiry > 0 && System.currentTimeMillis() >= expiry) return false;
             Object raw = share.get("allowedPeers");
             if (!(raw instanceof List<?> allowed) || allowed.isEmpty()) return true;
             return allowed.stream().anyMatch(x -> x instanceof String id && id.equals(peerId));
@@ -443,10 +564,27 @@ public final class Config {
     public synchronized boolean peerBlocked(String id) { return blockedPeers().contains(id); }
 
     public synchronized void setPeerCode(String id, String code) {
-        peerEntry(id).put("code", code);
+        Map<String, Object> peer = peerEntry(id);
+        peer.put("code", code);
+        peer.put("pairingConfirmationPending", true);
         blockedPeers().remove(id);
         save();
         securityEvent("peer_pairing_credential_updated", id, "Saved or refreshed the peer pairing credential");
+    }
+
+    public synchronized boolean peerPairingConfirmationPending(String id) {
+        Object value = peersMap().get(id);
+        return value instanceof Map<?, ?> peer && Boolean.TRUE.equals(peer.get("pairingConfirmationPending"));
+    }
+
+    /** Finalize first contact and optionally replace a temporary code with the long-lived session code. */
+    public synchronized void completePeerPairing(String id, String permanentCode) {
+        Map<String, Object> peer = peerEntry(id);
+        if (permanentCode != null && normalizeCode(permanentCode).length() == CODE_LENGTH)
+            peer.put("code", normalizeCode(permanentCode));
+        peer.remove("pairingConfirmationPending");
+        save();
+        securityEvent("peer_pairing_completed", id, "Completed secure device pairing and stored the persistent session credential");
     }
 
     public synchronized void clearPeerCode(String id) {
@@ -454,6 +592,7 @@ public final class Config {
         if (value instanceof Map<?, ?> raw) {
             @SuppressWarnings("unchecked") Map<String, Object> peer = (Map<String, Object>) raw;
             peer.remove("code");
+            peer.remove("pairingConfirmationPending");
             peer.put("autoAccept", false);
             if (!blockedPeers().contains(id)) blockedPeers().add(id);
             save();
@@ -498,6 +637,8 @@ public final class Config {
             Object autoAccept = map.get("autoAccept");
             if (alias instanceof String) profile.put("alias", alias);
             if (group instanceof String) profile.put("group", group);
+            Object icon = map.get("icon");
+            if (icon instanceof String s && Set.of("💻","🖥️","📱","💼","🏠","🦊","🖥","🎮","📦","✨").contains(s)) profile.put("icon", s);
             profile.put("favorite", Boolean.TRUE.equals(favorite));
             profile.put("autoAccept", Boolean.TRUE.equals(autoAccept));
             profile.put("allowReceive", !Boolean.FALSE.equals(map.get("allowReceive")));
@@ -513,6 +654,10 @@ public final class Config {
     }
 
     public synchronized void updatePeerProfile(String id, String alias, String group, boolean favorite, boolean autoAccept) {
+        updatePeerProfile(id, alias, group, favorite, autoAccept, null);
+    }
+
+    public synchronized void updatePeerProfile(String id, String alias, String group, boolean favorite, boolean autoAccept, String icon) {
         Map<String, Object> peer = peerEntry(id);
         String cleanAlias = cleanName(alias, "");
         String cleanGroup = cleanName(group, "");
@@ -520,6 +665,9 @@ public final class Config {
         peer.put("group", cleanGroup);
         peer.put("favorite", favorite);
         peer.put("autoAccept", autoAccept);
+        if (icon != null && Set.of("", "💻","🖥️","📱","💼","🏠","🦊","🖥","🎮","📦","✨").contains(icon)) {
+            if (icon.isEmpty()) peer.remove("icon"); else peer.put("icon", icon);
+        }
         save();
     }
 

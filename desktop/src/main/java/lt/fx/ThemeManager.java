@@ -15,9 +15,9 @@ final class ThemeManager {
 
     static String resolve(String requested) {
         String choice = requested == null ? "system" : requested.toLowerCase(Locale.ROOT);
-        if ("light".equals(choice) || "dark".equals(choice) || "black".equals(choice)) return choice;
+        if ("light".equals(choice) || "dark".equals(choice) || "black".equals(choice) || "fox".equals(choice)) return choice;
         String override = System.getProperty("kitsunelink.theme", "").trim().toLowerCase(Locale.ROOT);
-        if ("light".equals(override) || "dark".equals(override) || "black".equals(override)) return override;
+        if ("light".equals(override) || "dark".equals(override) || "black".equals(override) || "fox".equals(override)) return override;
 
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         try {

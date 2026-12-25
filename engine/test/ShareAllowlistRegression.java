@@ -11,6 +11,10 @@ public final class ShareAllowlistRegression {
             Config cfg = new Config(home);
             String share = cfg.addShare("Documents", Files.createDirectory(home.resolve("docs")));
             check(cfg.shareAllowsPeer(share, "peer-a"), "legacy/default share remains accessible");
+            String timed = cfg.addShare("Temporary", Files.createDirectory(home.resolve("temporary")), System.currentTimeMillis() + 60_000);
+            check(cfg.shareAllowsPeer(timed, "peer-a"), "unexpired timed share remains accessible");
+            String expired = cfg.addShare("Expired", Files.createDirectory(home.resolve("expired")), System.currentTimeMillis() - 1);
+            check(!cfg.shareAllowsPeer(expired, "peer-a"), "expired share is inaccessible");
             check(cfg.updateShareAllowedPeers(share, List.of("peer-a", "peer-b")), "share ACL update succeeds");
             check(cfg.shareAllowsPeer(share, "peer-a"), "allowlisted peer accepted");
             check(!cfg.shareAllowsPeer(share, "peer-c"), "unlisted peer rejected");

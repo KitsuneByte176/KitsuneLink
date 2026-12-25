@@ -69,12 +69,14 @@ public final class SecureChannel implements Closeable {
     public final String peerId, peerName;
     public final boolean encrypted;
     public final byte[] peerSigningKey;
+    private final boolean authenticatedWithOneTimeCode;
     private final SecretKeySpec sendKey, recvKey;
     private long sendCtr, recvCtr;
     private final Object sendLock = new Object();
 
     private SecureChannel(Socket sock, DataInputStream in, DataOutputStream out, String peerId, String peerName,
-                          boolean encrypted, byte[] sendKey, byte[] recvKey, byte[] peerSigningKey) {
+                          boolean encrypted, byte[] sendKey, byte[] recvKey, byte[] peerSigningKey,
+                          boolean authenticatedWithOneTimeCode) {
         this.sock = sock;
         this.in = in;
         this.out = out;
@@ -82,6 +84,7 @@ public final class SecureChannel implements Closeable {
         this.peerName = peerName;
         this.encrypted = encrypted;
         this.peerSigningKey = peerSigningKey.clone();
+        this.authenticatedWithOneTimeCode = authenticatedWithOneTimeCode;
         this.sendKey = encrypted ? new SecretKeySpec(sendKey, "AES") : null;
         this.recvKey = encrypted ? new SecretKeySpec(recvKey, "AES") : null;
     }
@@ -126,13 +129,18 @@ public final class SecureChannel implements Closeable {
             byte[] c2s = hmac(codeKey, concat(z, transcript, "c2s".getBytes(StandardCharsets.US_ASCII)));
             byte[] s2c = hmac(codeKey, concat(z, transcript, "s2c".getBytes(StandardCharsets.US_ASCII)));
             s.setSoTimeout(60_000);
-            return new SecureChannel(s, in, out, th.id, th.name, enc, c2s, s2c, th.signingPub);
+            return new SecureChannel(s, in, out, th.id, th.name, enc, c2s, s2c, th.signingPub, false);
         } catch (GeneralSecurityException e) {
             throw new IOException("Security error: " + e.getMessage(), e);
         }
     }
 
     public static SecureChannel server(Socket s, Identity me, String code, boolean wantEnc) throws IOException {
+        return server(s, me, code, null, wantEnc);
+    }
+
+    /** Backward-compatible handshake that may also accept a temporary one-time code. */
+    public static SecureChannel server(Socket s, Identity me, String code, String oneTimeCode, boolean wantEnc) throws IOException {
         try {
             s.setSoTimeout(15_000);
             DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
@@ -144,6 +152,7 @@ public final class SecureChannel implements Closeable {
             writeRaw(out, myRaw);
 
             byte[] codeKey = codeKey(code);
+            byte[] oneTimeKey = oneTimeCode == null ? null : codeKey(oneTimeCode);
             byte[] transcript = sha256(concat(theirRaw, myRaw));
             byte[] proof;
             try {
@@ -151,8 +160,13 @@ public final class SecureChannel implements Closeable {
             } catch (EOFException e) {
                 throw new ProbeClosed();
             }
-            if (!MessageDigest.isEqual(proof, hmac(codeKey, concat(new byte[]{'C'}, transcript))))
+            boolean primaryMatches = MessageDigest.isEqual(proof, hmac(codeKey, concat(new byte[]{'C'}, transcript)));
+            boolean oneTimeMatches = oneTimeKey != null
+                    && MessageDigest.isEqual(proof, hmac(oneTimeKey, concat(new byte[]{'C'}, transcript)));
+            if (!primaryMatches && !oneTimeMatches)
                 throw new AuthException("Wrong pairing code from " + s.getInetAddress().getHostAddress());
+            boolean usedOneTimeCode = !primaryMatches && oneTimeMatches;
+            if (usedOneTimeCode) codeKey = oneTimeKey;
             byte[] clientSignature = readRaw(in, 256);
             verify(th.signingPub, transcript, clientSignature);
             writeRaw(out, hmac(codeKey, concat(new byte[]{'S'}, transcript)));
@@ -163,7 +177,7 @@ public final class SecureChannel implements Closeable {
             byte[] c2s = hmac(codeKey, concat(z, transcript, "c2s".getBytes(StandardCharsets.US_ASCII)));
             byte[] s2c = hmac(codeKey, concat(z, transcript, "s2c".getBytes(StandardCharsets.US_ASCII)));
             s.setSoTimeout(60_000);
-            return new SecureChannel(s, in, out, th.id, th.name, enc, s2c, c2s, th.signingPub);
+            return new SecureChannel(s, in, out, th.id, th.name, enc, s2c, c2s, th.signingPub, usedOneTimeCode);
         } catch (GeneralSecurityException e) {
             throw new IOException("Security error: " + e.getMessage(), e);
         }
@@ -379,6 +393,12 @@ public final class SecureChannel implements Closeable {
             throw new IOException("Protocol error: bad message");
         }
     }
+
+    public static void forgetCode(String code) {
+        if (code != null) CODE_KEYS.remove(lt.Config.normalizeCode(code));
+    }
+
+    public boolean authenticatedWithOneTimeCode() { return authenticatedWithOneTimeCode; }
 
     public void setReadTimeout(int ms) throws IOException { sock.setSoTimeout(ms); }
 

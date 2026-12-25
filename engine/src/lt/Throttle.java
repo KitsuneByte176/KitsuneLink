@@ -11,7 +11,7 @@ public final class Throttle {
 
     /** Call before moving n bytes; sleeps just long enough to keep the average under the limit. */
     public void acquire(long n, BooleanSupplier cancelled) {
-        long kb = cfg.speedLimitKB();
+        long kb = cfg.effectiveSpeedLimitKB();
         if (kb <= 0 || n <= 0) return;
         long wait;
         synchronized (this) {

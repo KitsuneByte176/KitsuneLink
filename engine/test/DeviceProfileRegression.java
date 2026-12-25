@@ -27,11 +27,11 @@ public final class DeviceProfileRegression {
             req.method = "POST";
             req.path = "/api/peers/profile";
             req.body = Json.map("id", peerId, "alias", "Workstation", "group", "Work",
-                    "favorite", true, "autoAccept", true);
+                    "favorite", true, "autoAccept", true, "icon", "🦊");
             @SuppressWarnings("unchecked")
             Map<String, Object> result = (Map<String, Object>) engine.routes.get("POST /api/peers/profile").handle(req);
             if (!"Workstation".equals(result.get("displayName"))) throw new AssertionError("display alias not applied");
-            if (!"Work".equals(result.get("group")) || !Boolean.TRUE.equals(result.get("favorite")))
+            if (!"Work".equals(result.get("group")) || !Boolean.TRUE.equals(result.get("favorite")) || !"🦊".equals(result.get("icon")))
                 throw new AssertionError("group/favourite profile not applied");
             engine.history.add(Json.map("id", "history-1", "peerId", peerId, "peerName", "Workstation",
                     "direction", "send", "status", "done", "label", "report.pdf", "total", 2048L));
@@ -60,11 +60,12 @@ public final class DeviceProfileRegression {
                 throw new AssertionError("permission changes did not apply or disable auto-accept");
             cfg.updatePeerPermissions(peerId, true, true, true, false);
             cfg.updatePeerProfile(peerId, "Workstation", "Work", true, true);
+            if (!"🦊".equals(cfg.peerProfile(peerId).get("icon"))) throw new AssertionError("legacy profile update erased custom icon");
 
             Config reloaded = new Config(home);
             Map<String, Object> profile = reloaded.peerProfile(peerId);
             if (!"Workstation".equals(profile.get("alias")) || !"Work".equals(profile.get("group"))
-                    || !Boolean.TRUE.equals(profile.get("favorite")) || !Boolean.TRUE.equals(profile.get("autoAccept"))
+                    || !Boolean.TRUE.equals(profile.get("favorite")) || !"🦊".equals(profile.get("icon")) || !Boolean.TRUE.equals(profile.get("autoAccept"))
                     || !Boolean.TRUE.equals(profile.get("allowReceive")) || !Boolean.TRUE.equals(profile.get("allowBrowse")) || !Boolean.FALSE.equals(profile.get("allowSyncDelete")))
                 throw new AssertionError("device profile did not survive restart");
 
@@ -74,7 +75,7 @@ public final class DeviceProfileRegression {
             if (!Boolean.TRUE.equals(engine.peerInfo(peer).get("blocked")))
                 throw new AssertionError("revoked status was not exposed to the device-management UI");
             Map<String, Object> afterRevoke = cfg.peerProfile(peerId);
-            if (!"Workstation".equals(afterRevoke.get("alias")) || !Boolean.TRUE.equals(afterRevoke.get("favorite")))
+            if (!"Workstation".equals(afterRevoke.get("alias")) || !"🦊".equals(afterRevoke.get("icon")) || !Boolean.TRUE.equals(afterRevoke.get("favorite")))
                 throw new AssertionError("revocation unexpectedly erased the device profile");
             Config reloadedAfterRevoke = new Config(home);
             if (!reloadedAfterRevoke.peerBlocked(peerId)) throw new AssertionError("revocation block did not survive restart");

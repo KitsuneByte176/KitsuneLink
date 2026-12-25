@@ -107,8 +107,40 @@ public final class Server {
             String ip = s.getInetAddress().getHostAddress();
             if (blocked(ip)) return;
             SecureChannel ch;
+            boolean peerValidated = false;
             try {
-                ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), engine.cfg.encryption());
+                String oneTimeCode = engine.cfg.oneTimeCode();
+                if (oneTimeCode == null) {
+                    ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), engine.cfg.encryption());
+                } else {
+                    synchronized (engine.cfg) {
+                        oneTimeCode = engine.cfg.oneTimeCode();
+                        ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), oneTimeCode, engine.cfg.encryption());
+                        if (ch.authenticatedWithOneTimeCode()) {
+                            if (!ch.encrypted) {
+                                ch.sendJson(Json.map("ok", false, "error", "One-time pairing requires encryption to protect the persistent credential exchange. Enable encryption on at least one device."));
+                                ch.close();
+                                return;
+                            }
+                            String reservedFor = engine.cfg.oneTimeCodeReservedBy();
+                            if (reservedFor != null && !reservedFor.equals(ch.peerId)) {
+                                ch.sendJson(Json.map("ok", false, "error", "The one-time pairing code is already reserved for another device."));
+                                ch.close();
+                                return;
+                            }
+                            if (!engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey) || engine.cfg.peerBlocked(ch.peerId)) {
+                                Engine.log("Rejected one-time pairing from an untrusted or revoked device " + ch.peerId);
+                                ch.close();
+                                return;
+                            }
+                            if (!engine.cfg.reserveOneTimeCode(oneTimeCode, ch.peerId)) {
+                                ch.close();
+                                return;
+                            }
+                            peerValidated = true;
+                        }
+                    }
+                }
             } catch (SecureChannel.ProbeClosed e) {
                 return;
             } catch (SecureChannel.AuthException e) {
@@ -123,22 +155,30 @@ public final class Server {
                 return;
             }
             fails.remove(ip);
-            if (!engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey)) {
+            if (!peerValidated && !engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey)) {
                 Engine.log("Rejected changed identity key for device " + ch.peerId);
                 ch.close();
                 return;
             }
-            if (engine.cfg.peerBlocked(ch.peerId)) {
+            if (!peerValidated && engine.cfg.peerBlocked(ch.peerId)) {
                 Engine.log("Rejected connection from revoked device " + ch.peerId);
                 ch.close();
                 return;
             }
             Engine.Session session = new Engine.Session(ch, ip);
+            boolean pairingConfirmationRequired = ch.authenticatedWithOneTimeCode();
             try {
                 while (true) {
                     Map<String, Object> req = ch.recvJson();
                     String op = Json.str(req, "op", "");
                     if (op.equals("bye")) break;
+                    if (pairingConfirmationRequired) {
+                        if (!op.equals("pairing.confirm")) {
+                            ch.sendJson(Json.map("ok", false, "error", "One-time pairing must be confirmed before other operations."));
+                            break;
+                        }
+                        pairingConfirmationRequired = false;
+                    }
                     Engine.Op h = engine.ops.get(op);
                     if (h == null) {
                         ch.sendJson(Json.map("ok", false, "error", "Unknown operation: " + op));

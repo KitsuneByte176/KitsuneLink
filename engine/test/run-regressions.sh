@@ -11,6 +11,9 @@ for test in \
   lt.features.PathSafeSymlinkRegression \
   lt.features.TransferResumeRegression \
   lt.features.TransferResumePersistenceRegression \
+  lt.features.ReceiveOrganizationRegression \
+  lt.features.DuplicateDetectionRegression \
+  lt.features.ReleaseUpdateRegression \
   lt.features.SharingPaginationRegression \
   lt.features.SendQueueRegression \
   lt.features.TransferProtocolLimitsRegression \
@@ -23,13 +26,18 @@ for test in \
   lt.ConfigRecoveryRegression \
   lt.ConfigUpgradeRegression \
   DeviceProfileRegression \
+  NetworkToolsRegression \
   DeviceIdentityRegression \
+  lt.OneTimePairingCodeRegression \
   PeerPermissionRegression \
   ShareAllowlistRegression \
+  lt.BandwidthScheduleRegression \
+  lt.WakeOnLanRegression \
   lt.UiLinkRegression \
   lt.ContextMenuRegression \
   lt.features.PhoneFeatureRegression \
-  lt.features.SyncEndToEndRegression; do
+  lt.features.SyncEndToEndRegression \
+  lt.net.SecureChannelOneTimePairingRegression; do
   echo "==> $test"
   java -cp "$OUT" "$test"
 done

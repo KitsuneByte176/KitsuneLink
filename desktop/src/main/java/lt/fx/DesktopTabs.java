@@ -116,7 +116,11 @@ final class DesktopTabs {
         private final ListView<ActivityItem> live = new ListView<>();
         private final ListView<String> recent = new ListView<>();
         private final Label liveSummary = muted("Waiting for engine status…");
+        private final Label completedMetric = new Label("0");
+        private final Label bytesMetric = new Label("0 B");
+        private final Label speedRecordMetric = new Label("—");
         private long lastHistoryRefresh;
+        private int mascotClicks;
 
         DashboardTab(MainWindow win) {
             this.win = win;
@@ -131,7 +135,10 @@ final class DesktopTabs {
                     metric("ONLINE DEVICES", onlineValue, "Currently reachable"),
                     metric("PAIRED DEVICES", pairedValue, "Trusted by this device"),
                     metric("ACTIVE TRANSFERS", activeValue, "Sending or receiving"),
-                    metric("SYNC JOBS", syncValue, "Configured jobs"));
+                    metric("SYNC JOBS", syncValue, "Configured jobs"),
+                    metric("COMPLETED TRANSFERS", completedMetric, "Saved in transfer history"),
+                    metric("DATA TRANSFERRED", bytesMetric, "Across saved history"),
+                    metric("PERSONAL SPEED RECORD", speedRecordMetric, "Best recorded average")); 
             metrics.widthProperty().addListener((o, old, width) -> metrics.setPrefWrapLength(Math.max(320, width.doubleValue())));
 
             HBox actions = buttonRow(
@@ -183,7 +190,21 @@ final class DesktopTabs {
             HBox.setHgrow(recentHeading.getChildren().get(1), Priority.ALWAYS);
             recentHeading.getChildren().add(button("View history", () -> win.showTab("History")));
             VBox heroCopy = new VBox(7, heading, intro);
-            HBox hero = new HBox(heroCopy);
+            Label mascot = new Label("🦊");
+            mascot.setStyle("-fx-font-size: 46px; -fx-padding: 8px 14px; -fx-background-radius: 18px; -fx-background-color: rgba(255,155,66,0.12);");
+            mascot.setTooltip(new Tooltip("A little KitsuneLink secret…"));
+            mascot.setOnMouseClicked(event -> {
+                mascotClicks++;
+                if (mascotClicks >= 7) {
+                    Preferences.userNodeForPackage(MainWindow.class).putBoolean("foxThemeUnlocked", true);
+                    win.setStatus("Secret fox theme unlocked! Open Settings → Appearance.");
+                    mascotClicks = 0;
+                }
+            });
+            javafx.animation.RotateTransition foxWiggle = new javafx.animation.RotateTransition(Duration.seconds(2.8), mascot);
+            foxWiggle.setFromAngle(-4); foxWiggle.setToAngle(4); foxWiggle.setAutoReverse(true);
+            foxWiggle.setCycleCount(javafx.animation.Animation.INDEFINITE); foxWiggle.play();
+            HBox hero = new HBox(16, mascot, heroCopy);
             hero.setAlignment(Pos.CENTER_LEFT);
             hero.getStyleClass().add("dashboard-hero");
             VBox livePanel = new VBox(10, liveHeading, liveSummary, live);
@@ -277,6 +298,17 @@ final class DesktopTabs {
                     return when + "   ·   " + direction + " " + label + "   ·   " + peer + "   ·   " + status;
                 }).toList();
                 recent.getItems().setAll(rows);
+                List<Map<String, Object>> completed = items.stream()
+                        .filter(item -> "done".equalsIgnoreCase(UiSupport.str(item, "status"))).toList();
+                completedMetric.setText(Integer.toString(completed.size()));
+                long transferred = completed.stream().mapToLong(item -> UiSupport.num(item, "total")).sum();
+                bytesMetric.setText(UiSupport.size(transferred));
+                double measuredBest = completed.stream().mapToDouble(item -> UiSupport.decimal(item, "avgSpeed")).max().orElse(0);
+                Preferences prefs = Preferences.userNodeForPackage(MainWindow.class);
+                double record = Math.max(prefs.getDouble("stats.bestSpeedBytesPerSecond", 0), measuredBest);
+                if (record > prefs.getDouble("stats.bestSpeedBytesPerSecond", 0))
+                    prefs.putDouble("stats.bestSpeedBytesPerSecond", record);
+                speedRecordMetric.setText(record > 0 ? UiSupport.speed(record) : "—");
             }, ex -> win.setStatus("Recent activity unavailable: " + MainWindow.shortError(ex)));
         }
     }
@@ -293,6 +325,7 @@ final class DesktopTabs {
         private final ComboBox<Map<String, Object>> qualityPeer = new ComboBox<>();
         private final ChoiceBox<Integer> qualitySamples = new ChoiceBox<>(FXCollections.observableArrayList(3, 5, 10));
         private final Label qualityResult = muted("No peer-quality measurement run yet.");
+        private final Label speedTestResult = muted("No encrypted throughput test run yet.");
         private final Label performanceSummary = muted("Diagnostics are paused.");
         private final Label engineRuntimeSummary = muted("Engine runtime diagnostics are paused.");
         private final Label updated = muted("Not yet updated");
@@ -321,8 +354,12 @@ final class DesktopTabs {
                 @Override public Map<String, Object> fromString(String value) { return null; }
             });
             qualitySamples.setValue(5);
-            Button measurePeer = button("Measure peer quality", this::measurePeerQuality);
+            Button measurePeer = button("Measure peer quality / ping", this::measurePeerQuality);
             measurePeer.disableProperty().bind(qualityPeer.valueProperty().isNull());
+            Button speedTest = button("Run encrypted speed test", this::runSpeedTest);
+            speedTest.disableProperty().bind(qualityPeer.valueProperty().isNull());
+            Button poke = button("Send a friendly poke", this::sendPoke);
+            poke.disableProperty().bind(qualityPeer.valueProperty().isNull());
             Button export = button("Export diagnostic report…", this::exportReport);
             export.disableProperty().bind(enabled.selectedProperty().not());
             HBox controls = buttonRow(enabled, new Region(), export);
@@ -334,6 +371,7 @@ final class DesktopTabs {
                     sectionTitle("Device activity"), deviceSummary,
                     sectionTitle("Network diagnostics"), networkSummary,
                     new Label("Authenticated peer connection quality"), buttonRow(qualityPeer, qualitySamples, measurePeer), qualityResult,
+                    buttonRow(speedTest, poke), speedTestResult,
                     sectionTitle("Engine runtime"), engineRuntimeSummary,
                     sectionTitle("Desktop performance"), performanceSummary, updated);
             render();
@@ -462,6 +500,30 @@ final class DesktopTabs {
             });
         }
 
+        private void runSpeedTest() {
+            Map<String, Object> selected = qualityPeer.getValue();
+            if (selected == null) return;
+            String peerId = UiSupport.str(selected, "id");
+            speedTestResult.setText("Sending a 4 MiB encrypted test payload…");
+            win.async(() -> win.client.post("/api/network/speed-test", Map.of("peerId", peerId, "bytes", 4L << 20)), result -> {
+                speedTestResult.setText("Encrypted upload throughput to " + UiSupport.str(result, "peer") + ": "
+                        + String.format(Locale.ROOT, "%.2f MiB/s", UiSupport.decimal(result, "mibPerSecond"))
+                        + " · " + String.format(Locale.ROOT, "%.0f ms", UiSupport.decimal(result, "elapsedMillis"))
+                        + " · Includes connection setup and remote processing.");
+            }, ex -> speedTestResult.setText("Speed test failed: " + MainWindow.shortError(ex)));
+        }
+
+        private void sendPoke() {
+            Map<String, Object> selected = qualityPeer.getValue();
+            if (selected == null) return;
+            String peerId = UiSupport.str(selected, "id");
+            String name = UiSupport.str(selected, "displayName", UiSupport.str(selected, "name"));
+            if (!UiSupport.confirm(win.stage(), "Send a friendly poke", "Send a KitsuneLink notification to " + name + "?")) return;
+            win.async(() -> win.client.post("/api/network/poke", Map.of("peerId", peerId)),
+                    result -> win.setStatus("Friendly poke sent to " + name),
+                    ex -> UiSupport.warn(win.stage(), "Friendly poke", MainWindow.shortError(ex)));
+        }
+
         private String qualityValue(Map<String, Object> stats, String key) {
             long value = UiSupport.num(stats, key);
             return value < 0 ? "n/a" : Long.toString(value);
@@ -556,6 +618,8 @@ final class DesktopTabs {
         private final Label deviceName = new Label("This device");
         private final Label address = muted("");
         private final Label code = new Label("-----");
+        private final Label oneTimeCode = muted("No temporary pairing code generated");
+        private final Button generateOneTimeCode = button("Generate 5-minute one-time code", this::generateOneTimeCode);
         private final Label emptyHint = muted("No other devices found yet. Keep KitsuneLink open on both PCs and connect them to the same Wi-Fi/network. If discovery is blocked, use Add by IP.");
         private List<Map<String, Object>> peers = List.of();
         private String peerSignature = "";
@@ -571,14 +635,15 @@ final class DesktopTabs {
             code.getStyleClass().add("pairing-code"); code.setFont(Font.font("Monospaced", 24));
             HBox codeButtons = buttonRow(button("Copy code", () -> { UiSupport.copy(code.getText()); win.setStatus("Pairing code copied"); }),
                     button("New code", this::newCode));
-            pairing.getChildren().addAll(cap, code, codeButtons);
+            oneTimeCode.setWrapText(true);
+            pairing.getChildren().addAll(cap, code, codeButtons, oneTimeCode, generateOneTimeCode);
             identity.getChildren().addAll(info, pairing);
 
             Label otherLabel = sectionTitle("Devices on your network");
             table.getStyleClass().add("data-table");
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
             table.getColumns().addAll(
-                    mapColumn("Device", p -> (UiSupport.bool(p, "favorite") ? "★ " : "") + UiSupport.str(p, "displayName", UiSupport.str(p, "name")), 200),
+                    mapColumn("Device", p -> UiSupport.str(p, "icon", "💻") + "  " + (UiSupport.bool(p, "favorite") ? "★ " : "") + UiSupport.str(p, "displayName", UiSupport.str(p, "name")), 200),
                     mapColumn("Platform", p -> UiSupport.str(p, "platform", "Unknown"), 95),
                     mapColumn("Address", p -> UiSupport.str(p, "host") + ":" + UiSupport.num(p, "port"), 160),
                     mapColumn("Status", p -> UiSupport.bool(p, "blocked") ? "Revoked" : UiSupport.bool(p, "online") ? "● Online" : "○ Offline", 110),
@@ -596,7 +661,7 @@ final class DesktopTabs {
             VBox.setVgrow(table, Priority.ALWAYS);
             emptyHint.setMaxWidth(Double.MAX_VALUE);
             HBox actions = buttonRow(
-                    button("Send files…", this::sendFiles), button("Send folder…", this::sendFolder),
+                    button("Send files…", this::sendFiles), button("Send folder…", this::sendFolder), button("Send to all paired…", this::sendToAll),
                     button("Enter pairing code…", this::enterCode), button("Device profile…", this::editProfile), button("Activity…", this::showActivity),
                     button("Add by IP…", this::addByIp), button("Revoke access", this::revoke), button("Forget", this::forget));
             Label tip = muted("Tip: select a device, then drag files or folders onto the window to send them.");
@@ -609,6 +674,13 @@ final class DesktopTabs {
             List<String> ips = MainWindow.localAddresses();
             address.setText(ips.isEmpty() ? "" : "LAN address: " + String.join("  ·  ", ips.stream().map(ip -> ip + ":" + UiSupport.num(me, "tcpPort")).toList()));
             code.setText(UiSupport.str(me, "code", "-----"));
+            String temporary = UiSupport.str(me, "oneTimeCode", "");
+            long temporaryExpiry = UiSupport.num(me, "oneTimeCodeExpiresAt");
+            String reservedBy = UiSupport.str(me, "oneTimeCodeReservedBy", "");
+            oneTimeCode.setText(temporary.isBlank() || temporaryExpiry <= System.currentTimeMillis()
+                    ? "No active one-time code"
+                    : "One-time code: " + temporary + "  ·  expires " + UiSupport.when(temporaryExpiry)
+                    + (reservedBy.isBlank() ? "" : "\nReserved for device " + reservedBy.substring(0, Math.min(8, reservedBy.length())) + " until pairing is confirmed."));
             List<Map<String, Object>> list = UiSupport.maps(state.get("peers"));
             String selectedFilter = deviceFilter.getValue();
             List<String> filters = new ArrayList<>(List.of("All devices", "Online", "Offline", "Favourites", "Paired", "Needs pairing", "Revoked"));
@@ -694,6 +766,35 @@ final class DesktopTabs {
             sendNow(peer, paths);
             return true;
         }
+        private void sendToAll() {
+            ChoiceDialog<String> kind = new ChoiceDialog<>("Files", List.of("Files", "Folder"));
+            kind.initOwner(win.stage()); kind.setTitle("Send to all paired devices");
+            kind.setHeaderText("Choose what to send");
+            Optional<String> selectedKind = kind.showAndWait();
+            if (selectedKind.isEmpty()) return;
+            List<Path> paths;
+            if (selectedKind.get().equals("Folder")) {
+                Path folder = UiSupport.chooseFolder(win.stage(), "Choose a folder to send to all paired devices", null);
+                paths = folder == null ? List.of() : List.of(folder);
+            } else paths = UiSupport.chooseFiles(win.stage(), "Choose files to send to all paired devices");
+            if (paths.isEmpty()) return;
+            List<Map<String, Object>> targets = peers.stream()
+                    .filter(p -> UiSupport.bool(p, "online") && UiSupport.bool(p, "hasCode") && !UiSupport.bool(p, "blocked")).toList();
+            if (targets.isEmpty()) {
+                UiSupport.info(win.stage(), "Send to all", "No paired devices are online. Pair devices and make sure KitsuneLink is running on them.");
+                return;
+            }
+            if (!UiSupport.confirm(win.stage(), "Send to all paired devices",
+                    "Send " + paths.size() + (paths.size() == 1 ? " item" : " items") + " to " + targets.size() + " online paired devices? This creates a separate transfer for each device."))
+                return;
+            List<String> values = paths.stream().map(p -> p.toAbsolutePath().toString()).toList();
+            win.async(() -> win.client.post("/api/send/all", body("paths", values)),
+                    result -> {
+                        win.setStatus("Queued for " + UiSupport.num(result, "queued") + " paired devices");
+                        win.showTab("Transfers"); win.pollNow();
+                    }, ex -> UiSupport.warn(win.stage(), "Send to all", MainWindow.shortError(ex)));
+        }
+
         private void sendFiles() {
             Map<String, Object> peer = requirePeer(); if (peer == null) return;
             List<Path> paths = UiSupport.chooseFiles(win.stage(), "Choose files to send to " + UiSupport.str(peer, "name"));
@@ -760,6 +861,8 @@ final class DesktopTabs {
             alias.setPromptText("Optional display name");
             TextField group = new TextField(UiSupport.str(peer, "group"));
             group.setPromptText("For example: Home, Work, Phone");
+            ChoiceBox<String> deviceIcon = new ChoiceBox<>(FXCollections.observableArrayList("💻", "🖥️", "📱", "💼", "🏠", "🦊", "🎮", "📦", "✨"));
+            deviceIcon.setValue(UiSupport.str(peer, "icon", "💻"));
             CheckBox favorite = new CheckBox("Add to favourites");
             favorite.setSelected(UiSupport.bool(peer, "favorite"));
             CheckBox allowReceive = new CheckBox("Allow this device to send files to me");
@@ -803,7 +906,7 @@ final class DesktopTabs {
                         result -> { win.setStatus("Device fingerprint independently verified"); win.pollNow(); dialog.close(); },
                         ex -> UiSupport.warn(win.stage(), "Fingerprint verification", MainWindow.shortError(ex)));
             });
-            VBox content = new VBox(10, new Label("Display name"), alias, new Label("Group"), group, favorite,
+            VBox content = new VBox(10, new Label("Display name"), alias, new Label("Group"), group, new Label("Device icon"), deviceIcon, favorite,
                     new Separator(), sectionTitle("Device identity"), fingerprintStatus, verifyFingerprint,
                     new Separator(), sectionTitle("Permissions"), allowReceive, allowBrowse, allowDownload, allowUpload,
                     allowClipboard, allowSyncDelete, autoAccept, hint);
@@ -812,7 +915,7 @@ final class DesktopTabs {
             dialog.showAndWait().filter(save::equals).ifPresent(choice -> {
                 String id = UiSupport.str(peer, "id");
                 win.async(() -> win.client.post("/api/peers/profile", body("id", id,
-                                "alias", alias.getText(), "group", group.getText(),
+                                "alias", alias.getText(), "group", group.getText(), "icon", deviceIcon.getValue(),
                                 "favorite", favorite.isSelected(), "autoAccept", autoAccept.isSelected(),
                                 "allowReceive", allowReceive.isSelected(), "allowBrowse", allowBrowse.isSelected(),
                                 "allowDownload", allowDownload.isSelected(), "allowUpload", allowUpload.isSelected(),
@@ -867,6 +970,18 @@ final class DesktopTabs {
                     result -> { peerSignature = ""; win.setStatus("Device forgotten"); win.pollNow(); },
                     ex -> UiSupport.warn(win.stage(), "Forget device", MainWindow.shortError(ex)));
         }
+        private void generateOneTimeCode() {
+            if (!UiSupport.confirm(win.stage(), "Generate one-time pairing code",
+                    "This code can pair one new device once and expires after five minutes. At least one device must have encryption enabled so the persistent credential can be exchanged safely. It does not replace your normal pairing code. Continue?")) return;
+            win.async(() -> win.client.post("/api/code/one-time", Map.of()), result -> {
+                String value = UiSupport.str(result, "oneTimeCode");
+                oneTimeCode.setText("One-time code: " + value + "  ·  expires in five minutes");
+                UiSupport.copy(value);
+                win.setStatus("One-time code generated and copied. It expires after five minutes or one confirmed pairing; encryption is required.");
+                win.pollNow();
+            }, ex -> UiSupport.warn(win.stage(), "One-time pairing code", MainWindow.shortError(ex)));
+        }
+
         private void newCode() {
             if (!UiSupport.confirm(win.stage(), "New pairing code", "Make a new pairing code? Other devices that saved the old code will need to enter the new one.")) return;
             win.async(() -> win.client.post("/api/code/regenerate", Map.of()), result -> { win.setStatus("A new pairing code was created"); win.pollNow(); },
@@ -885,9 +1000,15 @@ final class DesktopTabs {
         private boolean currentExpired;
         private String ids = "";
         private String downloadDir = "";
+        private final Preferences celebrationPrefs = Preferences.userNodeForPackage(MainWindow.class);
+        private final Label celebration = new Label("🎉  Transfer complete!  ✨");
+        private final Map<String, String> previousStatuses = new HashMap<>();
+        private boolean transferStateInitialized;
         TransfersTab(MainWindow win) {
             this.win = win; setSpacing(14); setPadding(new Insets(20, 22, 20, 22)); getStyleClass().add("tab-page");
             table.getStyleClass().add("data-table");
+            celebration.setStyle("-fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: #f39a43;");
+            celebration.setVisible(false); celebration.setManaged(false);
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
             table.getColumns().addAll(
                     mapColumn("Direction", t -> UiSupport.str(t, "direction").equals("send") ? "↑ Sending" : "↓ Receiving", 105),
@@ -902,12 +1023,13 @@ final class DesktopTabs {
                     }, 90),
                     mapColumn("Size", t -> UiSupport.num(t, "total") > 0 ? UiSupport.size(UiSupport.num(t, "done")) + " / " + UiSupport.size(UiSupport.num(t, "total")) : "", 130),
                     mapColumn("Speed", t -> UiSupport.str(t, "status").equals("done") ? "avg " + UiSupport.speed(UiSupport.decimal(t, "avgSpeed")) : UiSupport.speed(UiSupport.decimal(t, "speed")), 100),
+                    mapColumn("Duplicates", t -> UiSupport.num(t, "duplicates") > 0 ? UiSupport.num(t, "duplicates") + " already present" : "", 125),
                     mapColumn("Status", DesktopTabs::statusText, 220));
             table.setPlaceholder(muted("Transfers will appear here when you send or receive files."));
             VBox.setVgrow(table, Priority.ALWAYS);
             HBox actions = buttonRow(button("Cancel selected", this::cancel), button("Send next", this::sendNext), button("Retry / resume selected", this::retry),
                     button("Clear finished", this::clear), button("Open received files folder", this::openFolder));
-            getChildren().addAll(sectionTitle("Current transfers"), table, actions);
+            getChildren().addAll(sectionTitle("Current transfers"), celebration, table, actions);
         }
         void onState(Map<String, Object> state) {
             Map<String, Object> me = (Map<String, Object>) state.getOrDefault("self", Map.of());
@@ -925,12 +1047,30 @@ final class DesktopTabs {
             win.setBadge("Transfers", pending.size() + (current != null && !currentExpired ? 1 : 0));
             if (!pending.isEmpty() && current == null) Platform.runLater(this::showNextPrompt);
             List<Map<String, Object>> transfers = new ArrayList<>(UiSupport.maps(state.get("transfers")));
+            for (Map<String, Object> transfer : transfers) {
+                String id = UiSupport.str(transfer, "id"), status = UiSupport.str(transfer, "status");
+                String previous = previousStatuses.put(id, status);
+                if (transferStateInitialized && "done".equals(status) && !"done".equals(previous)) celebrateTransfer();
+            }
+            transferStateInitialized = true;
             Collections.reverse(transfers);
             String next = transfers.stream().map(t -> UiSupport.str(t, "id")).reduce("", (a, b) -> a + ";" + b);
             String keep = selectedId();
             ids = next;
             table.getItems().setAll(transfers);
             if (keep != null) transfers.stream().filter(t -> keep.equals(UiSupport.str(t, "id"))).findFirst().ifPresent(table.getSelectionModel()::select);
+        }
+        private void celebrateTransfer() {
+            if (celebrationPrefs.getBoolean("transferSounds", true)) {
+                try { java.awt.Toolkit.getDefaultToolkit().beep(); } catch (Exception ignored) { }
+            }
+            if (celebrationPrefs.getBoolean("transferConfetti", true)) {
+                celebration.setVisible(true); celebration.setManaged(true); celebration.setOpacity(1);
+                javafx.animation.FadeTransition fade = new javafx.animation.FadeTransition(Duration.seconds(2.2), celebration);
+                fade.setFromValue(1); fade.setToValue(0);
+                fade.setOnFinished(event -> { celebration.setVisible(false); celebration.setManaged(false); celebration.setOpacity(1); });
+                fade.playFromStart();
+            }
         }
         private String selectedId() { Map<String, Object> m = table.getSelectionModel().getSelectedItem(); return m == null ? null : UiSupport.str(m, "id"); }
         /** Shows one incoming-transfer question at a time; never switches tabs. */
@@ -1215,6 +1355,9 @@ final class DesktopTabs {
         private final ListView<Map<String, Object>> list = new ListView<>();
         private final TextArea view = new TextArea();
         private final CheckBox autoCopy = new CheckBox("Copy incoming text to my clipboard automatically");
+        private final CheckBox autoSend = new CheckBox("Automatically send clipboard changes to the selected device");
+        private String lastAutoSent = null;
+        private boolean copyingIncoming = false;
         private final Preferences prefs = Preferences.userNodeForPackage(ClipboardTab.class);
         private final Set<String> seen = new HashSet<>();
         private boolean firstState = true;
@@ -1227,6 +1370,10 @@ final class DesktopTabs {
             Button sendTyped = button("Send text below", this::sendTyped);
             sendBox.setPromptText("Type or paste text to send to the other device…"); sendBox.setPrefRowCount(4); sendBox.setWrapText(true);
             autoCopy.setSelected(prefs.getBoolean("autocopy", false)); autoCopy.selectedProperty().addListener((o, a, b) -> prefs.putBoolean("autocopy", b));
+            autoSend.setSelected(prefs.getBoolean("autosend", false)); autoSend.selectedProperty().addListener((o, a, b) -> {
+                prefs.putBoolean("autosend", b);
+                if (b) lastAutoSent = Clipboard.getSystemClipboard().getString();
+            });
             HBox sendRow = buttonRow(new Label("Send to:"), peer, sendClipboard, sendTyped);
             view.setEditable(false); view.setWrapText(true);
             list.setCellFactory(v -> new ListCell<>() { @Override protected void updateItem(Map<String, Object> item, boolean empty) {
@@ -1238,7 +1385,7 @@ final class DesktopTabs {
             SplitPane split = new SplitPane(list, view); split.setOrientation(Orientation.HORIZONTAL); split.setDividerPositions(0.36); VBox.setVgrow(split, Priority.ALWAYS);
             HBox historyActions = buttonRow(button("Copy", () -> { if (!view.getText().isEmpty()) { UiSupport.copy(view.getText()); win.setStatus("Copied"); } }),
                     button("Delete", this::deleteSelected), button("Clear all", this::clearAll));
-            getChildren().addAll(sectionTitle("Send text between paired devices"), sendRow, sendBox, autoCopy,
+            getChildren().addAll(sectionTitle("Send text between paired devices"), sendRow, sendBox, autoCopy, autoSend,
                     sectionTitle("Recent clipboard messages"), split, historyActions,
                     muted("Texts are kept in memory only and disappear when KitsuneLink closes. Only paired devices can send you text."));
         }
@@ -1253,14 +1400,34 @@ final class DesktopTabs {
             List<Map<String, Object>> texts = UiSupport.maps(state.get("texts"));
             if (firstState) {
                 texts.forEach(t -> seen.add(UiSupport.str(t, "id")));
+                lastAutoSent = Clipboard.getSystemClipboard().getString();
                 firstState = false;
             } else {
                 for (Map<String, Object> t : texts) {
                     String id = UiSupport.str(t, "id");
                     if (seen.add(id) && UiSupport.str(t, "dir").equals("in")) {
                         win.setStatus("Text received from " + UiSupport.str(t, "peerName"));
-                        if (autoCopy.isSelected()) win.async(() -> win.client.get("/api/text/get", Map.of("id", id)), result -> UiSupport.copy(UiSupport.str(result, "text")));
+                        if (autoCopy.isSelected()) {
+                            copyingIncoming = true;
+                            win.async(() -> win.client.get("/api/text/get", Map.of("id", id)), result -> {
+                                String received = UiSupport.str(result, "text");
+                                lastAutoSent = received;
+                                UiSupport.copy(received);
+                                copyingIncoming = false;
+                            }, ex -> copyingIncoming = false);
+                        }
                     }
+                }
+            }
+            if (autoSend.isSelected() && !copyingIncoming && peer.getValue() != null) {
+                String clipboard = Clipboard.getSystemClipboard().getString();
+                if (clipboard != null && !clipboard.isBlank() && clipboard.length() <= 200_000 && !clipboard.equals(lastAutoSent)) {
+                    lastAutoSent = clipboard;
+                    String peerId = UiSupport.str(peer.getValue(), "id");
+                    String peerName = UiSupport.str(peer.getValue(), "name");
+                    win.async(() -> win.client.post("/api/text/send", body("peerId", peerId, "text", clipboard)),
+                            result -> win.setStatus("Clipboard synced to " + peerName),
+                            ex -> win.setStatus("Clipboard sync failed: " + MainWindow.shortError(ex)));
                 }
             }
             String next = texts.stream().map(t -> UiSupport.str(t, "id")).reduce("", (a, b) -> a + ";" + b);
@@ -1309,7 +1476,7 @@ final class DesktopTabs {
             list.setCellFactory(v -> new ListCell<>() { @Override protected void updateItem(Map<String, Object> s, boolean empty) {
                 super.updateItem(s, empty);
                 if (empty || s == null) setText(null);
-                else setText((UiSupport.str(s, "kind").equals("folder") ? "▰ Folder  " : "▤ File  ") + UiSupport.str(s, "name") + "   —   " + UiSupport.str(s, "path") + (UiSupport.bool(s, "exists", true) ? "" : "   (missing!)"));
+                else setText((UiSupport.str(s, "kind").equals("folder") ? "▰ Folder  " : "▤ File  ") + UiSupport.str(s, "name") + "   —   " + UiSupport.str(s, "path") + (UiSupport.bool(s, "expired") ? "   (EXPIRED)" : UiSupport.num(s, "expiresAt") > 0 ? "   (temporary)" : "") + (UiSupport.bool(s, "exists", true) ? "" : "   (missing!)"));
             }});
             VBox.setVgrow(list, Priority.ALWAYS);
             getChildren().addAll(sectionTitle("Your shared items"), muted("Share folders or files so paired devices can browse, view and stream them without copying. Sharing is read-only: other devices cannot change or delete your files."), list,
@@ -1318,7 +1485,7 @@ final class DesktopTabs {
         void onState(Map<String, Object> state) {
             knownPeers = UiSupport.maps(state.get("peers"));
             List<Map<String, Object>> shares = UiSupport.maps(state.get("shares"));
-            String next = shares.stream().map(s -> UiSupport.str(s, "name") + "|" + UiSupport.str(s, "path") + "|" + UiSupport.bool(s, "exists") + "|" + String.valueOf(s.getOrDefault("allowedPeers", List.of()))).reduce("", (a, b) -> a + ";" + b);
+            String next = shares.stream().map(s -> UiSupport.str(s, "name") + "|" + UiSupport.str(s, "path") + "|" + UiSupport.bool(s, "exists") + "|" + UiSupport.num(s, "expiresAt") + "|" + UiSupport.bool(s, "expired") + "|" + String.valueOf(s.getOrDefault("allowedPeers", List.of()))).reduce("", (a, b) -> a + ";" + b);
             if (!next.equals(signature)) {
                 String keep = list.getSelectionModel().getSelectedItem() == null ? null : UiSupport.str(list.getSelectionModel().getSelectedItem(), "name");
                 signature = next; list.getItems().setAll(shares);
@@ -1360,8 +1527,17 @@ final class DesktopTabs {
             for (Path path : UiSupport.chooseFiles(win.stage(), "Choose files to share")) add(path);
         }
         private void add(Path path) {
-            win.async(() -> win.client.post("/api/shares/add", body("path", path.toAbsolutePath().toString())),
-                    result -> { win.setStatus("Shared " + path.getFileName()); signature = ""; win.pollNow(); },
+            ChoiceDialog<String> duration = new ChoiceDialog<>("No expiry", List.of("No expiry", "1 hour", "8 hours", "24 hours", "7 days"));
+            duration.initOwner(win.stage()); duration.setTitle("Share duration");
+            duration.setHeaderText("Choose how long this item should remain shared");
+            Optional<String> chosen = duration.showAndWait(); if (chosen.isEmpty()) return;
+            long seconds = switch (chosen.get()) {
+                case "1 hour" -> 3600L; case "8 hours" -> 8L * 3600;
+                case "24 hours" -> 24L * 3600; case "7 days" -> 7L * 24 * 3600;
+                default -> 0L;
+            };
+            win.async(() -> win.client.post("/api/shares/add", body("path", path.toAbsolutePath().toString(), "expiresInSeconds", seconds)),
+                    result -> { win.setStatus("Shared " + path.getFileName() + (seconds == 0 ? "" : " temporarily")); signature = ""; win.pollNow(); },
                     ex -> UiSupport.warn(win.stage(), "Share", MainWindow.shortError(ex)));
         }
         private void remove() {
@@ -1429,11 +1605,19 @@ final class DesktopTabs {
         private final TextField folder = new TextField();
         private final CheckBox encryption = new CheckBox("Encrypt transfers (recommended)");
         private final CheckBox notifications = new CheckBox("Desktop notifications");
+        private final CheckBox transferSounds = new CheckBox("Play a sound when a transfer finishes");
+        private final CheckBox transferConfetti = new CheckBox("Show a small celebration when a transfer finishes");
         private final CheckBox keepRunning = new CheckBox("Keep running in the background when the window is closed");
         private final ComboBox<String> theme = new ComboBox<>();
         private final ColorPicker accent = new ColorPicker(javafx.scene.paint.Color.web("#168F83"));
         private final TextField speed = new TextField();
         private final ComboBox<Integer> parallel = new ComboBox<>();
+        private final ComboBox<String> receiveOrganization = new ComboBox<>();
+        private final CheckBox bandwidthSchedule = new CheckBox("Enable scheduled bandwidth limit");
+        private final TextField scheduleStart = new TextField("22:00");
+        private final TextField scheduleEnd = new TextField("07:00");
+        private final TextField scheduleSpeed = new TextField("0.5");
+        private final Label updateInfo = new Label("Checking GitHub for updates…");
         private final Label info = muted("");
         private Map<String, Object> state;
         private boolean loaded;
@@ -1446,7 +1630,9 @@ final class DesktopTabs {
             name.setPrefColumnCount(36); folder.setPrefColumnCount(36);
             Button browse = button("Browse…", () -> { Path p = UiSupport.chooseFolder(win.stage(), "Choose where received files are saved", folder.getText()); if (p != null) folder.setText(p.toString()); });
             HBox pathRow = new HBox(8, folder, browse); HBox.setHgrow(folder, Priority.ALWAYS);
-            theme.getItems().addAll("System", "Light", "Dark", "Black"); theme.setValue("System");
+            theme.getItems().addAll("System", "Light", "Dark", "Black");
+            if (Preferences.userNodeForPackage(MainWindow.class).getBoolean("foxThemeUnlocked", false)) theme.getItems().add("Fox");
+            theme.setValue("System");
             theme.valueProperty().addListener((o, a, b) -> applyAppearance());
             accent.setTooltip(new Tooltip("Choose your own interface accent colour"));
             accent.setOnAction(e -> applyAppearance());
@@ -1457,13 +1643,20 @@ final class DesktopTabs {
             form.addRow(2, new Label("Encryption"), encryption);
             form.addRow(3, new Label("Automatic acceptance"), muted("Configure this separately for each paired device in Devices → Device profile."));
             form.addRow(4, new Label("Notifications"), notifications);
+            transferSounds.setSelected(Preferences.userNodeForPackage(MainWindow.class).getBoolean("transferSounds", true));
+            transferConfetti.setSelected(Preferences.userNodeForPackage(MainWindow.class).getBoolean("transferConfetti", true));
+            form.addRow(14, new Label("Transfer celebrations"), new VBox(5, transferSounds, transferConfetti));
             speed.setPromptText("0 = unlimited"); speed.setPrefColumnCount(8);
             parallel.getItems().addAll(1, 2, 3, 4, 5, 6, 7, 8); parallel.setValue(2);
             form.addRow(5, new Label("Speed limit (MB/s)"), new HBox(10, speed, muted("What this PC sends and downloads. 0 = no limit.")));
             form.addRow(6, new Label("Sends at the same time"), new HBox(10, parallel, muted("Extra transfers wait in the queue.")));
-            form.addRow(7, new Label("Appearance"), appearance);
-            form.addRow(8, new Label("Accent colour"), muted("Choose any colour. It updates highlights, buttons, focus rings and progress indicators, and is saved on this PC."));
-            form.addRow(9, new Label("Background operation"), keepRunning);
+            receiveOrganization.getItems().addAll("By sender", "By file type", "One folder");
+            receiveOrganization.setValue("By sender");
+            form.addRow(7, new Label("Organize received files"), new VBox(4, receiveOrganization,
+                    muted("By sender keeps the existing layout. By file type sorts into Images, Videos, Audio, Documents, Archives and Other.")));
+            form.addRow(8, new Label("Appearance"), appearance);
+            form.addRow(9, new Label("Accent colour"), muted("Choose any colour. It updates highlights, buttons, focus rings and progress indicators, and is saved on this PC."));
+            form.addRow(10, new Label("Background operation"), keepRunning);
             keepRunning.setSelected(win.keepRunningInBackground());
             keepRunning.selectedProperty().addListener((o, a, b) -> win.setKeepRunningInBackground(b));
             CheckBox rightClick = new CheckBox("Show \"Send with KitsuneLink\" in the file manager's right-click menu");
@@ -1475,17 +1668,49 @@ final class DesktopTabs {
                 rightClick.setDisable(true);
                 rightClick.setTooltip(new Tooltip("Available in the installed app (not when running from source)"));
             }
-            form.addRow(10, new Label("Right-click menu"), rightClick);
+            form.addRow(11, new Label("Bandwidth schedule"), new VBox(5, bandwidthSchedule,
+                    new HBox(8, muted("From"), scheduleStart, muted("until"), scheduleEnd, muted("local time")),
+                    new HBox(8, muted("Limit (MB/s)"), scheduleSpeed),
+                    muted("Repeats daily, including overnight windows. Outside this window the normal speed limit applies.")));
+            form.addRow(12, new Label("Right-click menu"), rightClick);
+            Button checkUpdates = button("Check now", this::checkUpdates);
+            updateInfo.setWrapText(true);
+            form.addRow(13, new Label("Software updates"), new VBox(5, updateInfo, checkUpdates));
+            Button wake = button("Wake a device on the network…", () -> {
+                String mac = UiSupport.input(win.stage(), "Wake-on-LAN", "Enter the sleeping device's wired or Wi-Fi MAC address:", "");
+                if (mac == null || mac.isBlank()) return;
+                String broadcast = UiSupport.input(win.stage(), "Wake-on-LAN", "Broadcast address (usually 255.255.255.255):", "255.255.255.255");
+                if (broadcast == null || broadcast.isBlank()) return;
+                win.async(() -> win.client.post("/api/network/wake", body("mac", mac.trim(), "broadcast", broadcast.trim())),
+                        result -> win.setStatus("Wake-on-LAN packet sent"), ex -> UiSupport.warn(win.stage(), "Wake-on-LAN", MainWindow.shortError(ex)));
+            });
             Button quit = button("Quit KitsuneLink completely", win::quitCompletely);
             VBox note = new VBox(5, sectionTitle("Security"), muted("Encryption protects files while they travel across Wi-Fi. A transfer is encrypted if either device has encryption enabled. Turning it off may be slightly faster, but files are readable to anyone who can observe the network."));
             HBox actions = buttonRow(button("Save settings", this::save), button("Undo changes", this::reload));
-            getChildren().addAll(sectionTitle("Preferences"), form, note, actions, quit, new Separator(), info);
+            getChildren().addAll(sectionTitle("Preferences"), form, note, actions, wake, quit, new Separator(), info);
         }
         void onState(Map<String, Object> state) {
             this.state = state;
+            if (Preferences.userNodeForPackage(MainWindow.class).getBoolean("foxThemeUnlocked", false)
+                    && !theme.getItems().contains("Fox")) theme.getItems().add("Fox");
+            Map<String, Object> update = (Map<String, Object>) state.getOrDefault("update", Map.of());
+            String updateStatus = UiSupport.str(update, "status", "checking");
+            if (updateStatus.equals("checking")) updateInfo.setText("Checking GitHub Releases for a newer stable version…");
+            else if (updateStatus.equals("error")) updateInfo.setText("Update check unavailable: " + UiSupport.str(update, "error"));
+            else if (UiSupport.bool(update, "available")) updateInfo.setText("Update available: " + UiSupport.str(update, "releaseName", UiSupport.str(update, "latestVersion")) + " (" + UiSupport.str(update, "latestVersion") + ")\n" + UiSupport.str(update, "url"));
+            else updateInfo.setText("You're running the latest release (" + UiSupport.str(update, "currentVersion", "unknown") + ").");
             Map<String, Object> me = (Map<String, Object>) state.getOrDefault("self", Map.of());
             info.setText("KitsuneLink " + UiSupport.str(me, "version") + "\nOther devices connect to this PC on TCP port " + UiSupport.num(me, "tcpPort") + "; discovery uses UDP port " + UiSupport.num(me, "discoveryPort") + ".\n\nFeatures loaded: " + String.join(", ", ((List<Object>) state.getOrDefault("features", List.of())).stream().map(String::valueOf).toList()));
             if (!loaded) reload();
+        }
+        private void checkUpdates() {
+            updateInfo.setText("Checking GitHub Releases…");
+            win.async(() -> win.client.post("/api/update/check", Map.of()), result -> {
+                String status = UiSupport.str(result, "status", "checking");
+                if (status.equals("error")) updateInfo.setText("Update check unavailable: " + UiSupport.str(result, "error"));
+                else if (UiSupport.bool(result, "available")) updateInfo.setText("Update available: " + UiSupport.str(result, "latestVersion") + "\n" + UiSupport.str(result, "url"));
+                else updateInfo.setText("You're running the latest release (" + UiSupport.str(result, "currentVersion", "unknown") + ").");
+            }, ex -> updateInfo.setText("Update check unavailable: " + MainWindow.shortError(ex)));
         }
         private void reload() {
             if (state == null) return;
@@ -1494,8 +1719,16 @@ final class DesktopTabs {
             encryption.setSelected(UiSupport.bool(me, "encryption")); notifications.setSelected(UiSupport.bool(me, "notifications", true));
             long kb = UiSupport.num(me, "speedLimitKB"); speed.setText(kb <= 0 ? "0" : String.format(Locale.ROOT, "%.2f", kb / 1024.0).replaceAll("\\.?0+$", ""));
             long mc = UiSupport.num(me, "maxConcurrent"); parallel.setValue((int) (mc < 1 ? 2 : mc));
+            receiveOrganization.setValue(switch (UiSupport.str(me, "receiveOrganization", "sender")) {
+                case "type" -> "By file type"; case "flat" -> "One folder"; default -> "By sender";
+            });
+            bandwidthSchedule.setSelected(UiSupport.bool(me, "bandwidthScheduleEnabled"));
+            scheduleStart.setText(UiSupport.str(me, "bandwidthScheduleStart", "22:00"));
+            scheduleEnd.setText(UiSupport.str(me, "bandwidthScheduleEnd", "07:00"));
+            long scheduledKB = UiSupport.num(me, "bandwidthScheduleLimitKB");
+            scheduleSpeed.setText(String.format(Locale.ROOT, "%.2f", scheduledKB / 1024.0).replaceAll("\\.?0+$", ""));
             try { accent.setValue(javafx.scene.paint.Color.web(win.savedAccent())); } catch (IllegalArgumentException ignored) { accent.setValue(javafx.scene.paint.Color.web("#168F83")); }
-            theme.setValue(switch (win.themeChoice()) { case "dark" -> "Dark"; case "black" -> "Black"; case "light" -> "Light"; default -> "System"; });
+            theme.setValue(switch (win.themeChoice()) { case "dark" -> "Dark"; case "black" -> "Black"; case "light" -> "Light"; case "fox" -> "Fox"; default -> "System"; });
             loaded = true;
         }
         private void applyAppearance() {
@@ -1506,13 +1739,31 @@ final class DesktopTabs {
             win.applyTheme(win.stage().getScene(), choice, hex);
         }
         private void save() {
+            Preferences.userNodeForPackage(MainWindow.class).putBoolean("transferSounds", transferSounds.isSelected());
+            Preferences.userNodeForPackage(MainWindow.class).putBoolean("transferConfetti", transferConfetti.isSelected());
             if (state != null && UiSupport.bool((Map<String, Object>) state.get("self"), "encryption") && !encryption.isSelected()) {
                 if (!UiSupport.confirm(win.stage(), "Turn off encryption?", "Without encryption, anyone on your network could read files you send and receive. Turn it off anyway?")) { encryption.setSelected(true); return; }
             }
             double mbps;
             try { mbps = speed.getText().isBlank() ? 0 : Double.parseDouble(speed.getText().trim().replace(',', '.')); if (mbps < 0) throw new NumberFormatException(); }
             catch (NumberFormatException nfe) { UiSupport.warn(win.stage(), "Settings", "Speed limit must be a number like 5 or 0.5 (0 = unlimited)."); return; }
-            Map<String, Object> data = body("speedLimitKB", Math.round(mbps * 1024), "maxConcurrent", parallel.getValue() == null ? 2 : parallel.getValue(), "name", name.getText(), "downloadDir", folder.getText(), "encryption", encryption.isSelected(),
+            String organization = switch (receiveOrganization.getValue() == null ? "By sender" : receiveOrganization.getValue()) {
+                case "By file type" -> "type"; case "One folder" -> "flat"; default -> "sender";
+            };
+            double scheduledMbps;
+            try {
+                scheduledMbps = scheduleSpeed.getText().isBlank() ? 0.5 : Double.parseDouble(scheduleSpeed.getText().trim().replace(',', '.'));
+                java.time.LocalTime a = java.time.LocalTime.parse(scheduleStart.getText().trim());
+                java.time.LocalTime b = java.time.LocalTime.parse(scheduleEnd.getText().trim());
+                if (scheduledMbps <= 0 || a.equals(b)) throw new IllegalArgumentException();
+            } catch (RuntimeException bad) {
+                UiSupport.warn(win.stage(), "Bandwidth schedule", "Enter valid 24-hour times (HH:mm), different start/end times, and a speed above 0 MB/s.");
+                return;
+            }
+            Map<String, Object> data = body("speedLimitKB", Math.round(mbps * 1024), "maxConcurrent", parallel.getValue() == null ? 2 : parallel.getValue(), "receiveOrganization", organization,
+                    "bandwidthScheduleEnabled", bandwidthSchedule.isSelected(), "bandwidthScheduleStart", scheduleStart.getText().trim(),
+                    "bandwidthScheduleEnd", scheduleEnd.getText().trim(), "bandwidthScheduleLimitKB", Math.round(scheduledMbps * 1024),
+                    "name", name.getText(), "downloadDir", folder.getText(), "encryption", encryption.isSelected(),
                     "notifications", notifications.isSelected());
             win.async(() -> win.client.post("/api/settings", data), result -> { win.setStatus("Settings saved"); win.pollNow(); },
                     ex -> UiSupport.warn(win.stage(), "Settings", MainWindow.shortError(ex)));

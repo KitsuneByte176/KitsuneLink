@@ -3,6 +3,7 @@ package lt;
 import lt.features.DiscoveryFeature;
 import lt.features.FolderPullFeature;
 import lt.features.HistoryFeature;
+import lt.features.ReleaseUpdateFeature;
 import lt.features.TrayFeature;
 import lt.features.PhoneFeature;
 import lt.features.SyncFeature;
@@ -57,6 +58,7 @@ public final class Main {
         requiredFeatures.add(new HistoryFeature());
         // Tray and third-party extensions are optional; core transfer/sync services are not.
         List<Feature> optionalFeatures = new ArrayList<>();
+        optionalFeatures.add(new ReleaseUpdateFeature());
         optionalFeatures.add(new TrayFeature());
         optionalFeatures.add(new PhoneFeature(textFeature::receiveLocal));
         optionalFeatures.addAll(loadExternalFeatures(home.resolve("features")));
