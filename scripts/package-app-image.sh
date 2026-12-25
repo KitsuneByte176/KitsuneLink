@@ -9,6 +9,12 @@ VERSION="$(sed -n 's/.*VERSION = "\([^"]*\)".*/\1/p' engine/src/lt/Engine.java |
 DESKTOP_VERSION="$(sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' desktop/pom.xml | head -1)"
 [[ -n "$VERSION" && "$VERSION" == "$DESKTOP_VERSION" ]] || { echo "Engine/desktop version mismatch" >&2; exit 1; }
 
+python scripts/generate-icons.py
+ICON="$ROOT/desktop/target/branding/KitsuneLink.png"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) ICON="$ROOT/desktop/target/branding/KitsuneLink.ico" ;;
+  Darwin*) ICON="$ROOT/desktop/target/branding/KitsuneLink.icns" ;;
+esac
 mvn --batch-mode --no-transfer-progress -f desktop/pom.xml clean package -DskipTests
 INPUT="$ROOT/desktop/target/app-input"
 mkdir -p "$INPUT"
