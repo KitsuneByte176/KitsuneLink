@@ -1,4 +1,5 @@
-import lt.Config;
+package lt;
+
 import java.time.LocalTime;
 
 /** Daily and overnight bandwidth-window boundary checks. */
