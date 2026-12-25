@@ -107,6 +107,7 @@ public final class Server {
             String ip = s.getInetAddress().getHostAddress();
             if (blocked(ip)) return;
             SecureChannel ch;
+            boolean peerValidated = false;
             try {
                 String oneTimeCode = engine.cfg.oneTimeCode();
                 if (oneTimeCode == null) {
@@ -115,9 +116,17 @@ public final class Server {
                     synchronized (engine.cfg) {
                         oneTimeCode = engine.cfg.oneTimeCode();
                         ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), oneTimeCode, engine.cfg.encryption());
-                        if (ch.authenticatedWithOneTimeCode() && !engine.cfg.consumeOneTimeCode(oneTimeCode)) {
-                            ch.close();
-                            return;
+                        if (ch.authenticatedWithOneTimeCode()) {
+                            if (!engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey) || engine.cfg.peerBlocked(ch.peerId)) {
+                                Engine.log("Rejected one-time pairing from an untrusted or revoked device " + ch.peerId);
+                                ch.close();
+                                return;
+                            }
+                            if (!engine.cfg.consumeOneTimeCode(oneTimeCode)) {
+                                ch.close();
+                                return;
+                            }
+                            peerValidated = true;
                         }
                     }
                 }
@@ -135,12 +144,12 @@ public final class Server {
                 return;
             }
             fails.remove(ip);
-            if (!engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey)) {
+            if (!peerValidated && !engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey)) {
                 Engine.log("Rejected changed identity key for device " + ch.peerId);
                 ch.close();
                 return;
             }
-            if (engine.cfg.peerBlocked(ch.peerId)) {
+            if (!peerValidated && engine.cfg.peerBlocked(ch.peerId)) {
                 Engine.log("Rejected connection from revoked device " + ch.peerId);
                 ch.close();
                 return;
