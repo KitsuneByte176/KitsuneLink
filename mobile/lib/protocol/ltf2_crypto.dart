@@ -112,7 +112,6 @@ abstract final class Ltf2Crypto {
     return _ed25519.verify(
       transcript,
       signature: Signature(signature, publicKey: public),
-      publicKey: public,
     );
   }
 
