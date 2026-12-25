@@ -116,14 +116,25 @@ public final class EngineProcess {
         try {
             Path self = Path.of(EngineProcess.class.getProtectionDomain().getCodeSource().getLocation().toURI());
             if (Files.isRegularFile(self) && self.toString().endsWith(".jar")) {
-                return withUiCommand(new ProcessBuilder(java, "-cp", self.toString(), "lt.Main"));
+                return withUiCommand(engineJvm(java, "-cp", self.toString(), "lt.Main"));
             }
         } catch (Exception ignored) { }
         Path jar = findEngineJar();
         if (jar == null) {
             throw new IOException("engine/lantransfer-engine.jar is missing. Build it with engine/build.bat or engine/build.sh first.");
         }
-        return withUiCommand(new ProcessBuilder(java, "-jar", jar.toString()));
+        return withUiCommand(engineJvm(java, "-jar", jar.toString()));
+    }
+
+    private static ProcessBuilder engineJvm(String java, String... applicationArgs) {
+        int heap = RuntimeProfile.engineHeapMb();
+        List<String> command = new ArrayList<>();
+        command.add(java);
+        command.add("-Xms16m");
+        command.add("-Xmx" + heap + "m");
+        if (RuntimeProfile.lowResource()) command.add("-XX:+UseSerialGC");
+        command.addAll(List.of(applicationArgs));
+        return new ProcessBuilder(command);
     }
 
     /** Let the engine's tray menu start this app again when its window is not running (installed apps only). */
