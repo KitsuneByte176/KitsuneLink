@@ -637,6 +637,8 @@ public final class Config {
             Object autoAccept = map.get("autoAccept");
             if (alias instanceof String) profile.put("alias", alias);
             if (group instanceof String) profile.put("group", group);
+            Object icon = map.get("icon");
+            if (icon instanceof String s && Set.of("💻","🖥️","📱","💼","🏠","🦊","🖥","🎮","📦","✨").contains(s)) profile.put("icon", s);
             profile.put("favorite", Boolean.TRUE.equals(favorite));
             profile.put("autoAccept", Boolean.TRUE.equals(autoAccept));
             profile.put("allowReceive", !Boolean.FALSE.equals(map.get("allowReceive")));
@@ -652,6 +654,10 @@ public final class Config {
     }
 
     public synchronized void updatePeerProfile(String id, String alias, String group, boolean favorite, boolean autoAccept) {
+        updatePeerProfile(id, alias, group, favorite, autoAccept, "");
+    }
+
+    public synchronized void updatePeerProfile(String id, String alias, String group, boolean favorite, boolean autoAccept, String icon) {
         Map<String, Object> peer = peerEntry(id);
         String cleanAlias = cleanName(alias, "");
         String cleanGroup = cleanName(group, "");
@@ -659,6 +665,9 @@ public final class Config {
         peer.put("group", cleanGroup);
         peer.put("favorite", favorite);
         peer.put("autoAccept", autoAccept);
+        if (icon != null && Set.of("", "💻","🖥️","📱","💼","🏠","🦊","🖥","🎮","📦","✨").contains(icon)) {
+            if (icon.isEmpty()) peer.remove("icon"); else peer.put("icon", icon);
+        }
         save();
     }
 
