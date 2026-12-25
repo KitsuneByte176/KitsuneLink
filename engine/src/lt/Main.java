@@ -57,6 +57,7 @@ public final class Main {
         requiredFeatures.add(new HistoryFeature());
         // Tray and third-party extensions are optional; core transfer/sync services are not.
         List<Feature> optionalFeatures = new ArrayList<>();
+        optionalFeatures.add(new ReleaseUpdateFeature());
         optionalFeatures.add(new TrayFeature());
         optionalFeatures.add(new PhoneFeature(textFeature::receiveLocal));
         optionalFeatures.addAll(loadExternalFeatures(home.resolve("features")));
