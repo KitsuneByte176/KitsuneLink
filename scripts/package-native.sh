@@ -33,13 +33,15 @@ case "$TYPE" in
     ;;
 esac
 
-python scripts/generate-icons.py
 case "$TYPE" in
   exe|msi) ICON="$ROOT/desktop/target/branding/KitsuneLink.ico" ;;
   dmg|pkg) ICON="$ROOT/desktop/target/branding/KitsuneLink.icns" ;;
   *) ICON="$ROOT/desktop/target/branding/KitsuneLink.png" ;;
 esac
 mvn --batch-mode --no-transfer-progress -f desktop/pom.xml clean package -DskipTests
+# Maven clean removes desktop/target, so generate the packaging icons only after it.
+python scripts/generate-icons.py
+[[ -f "$ICON" ]] || { echo "Required installer icon was not generated: $ICON" >&2; exit 1; }
 INPUT="$ROOT/desktop/target/app-input"
 mkdir -p "$INPUT"
 cp "$ROOT/desktop/target/kitsunelink-desktop-$VERSION.jar" "$INPUT/"
