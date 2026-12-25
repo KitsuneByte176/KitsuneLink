@@ -358,6 +358,32 @@ public final class Config {
     public synchronized String deviceName() { return (String) d.get("deviceName"); }
     public synchronized void setDeviceName(String n) { d.put("deviceName", cleanName(n, deviceName())); save(); }
     public synchronized String code() { return (String) d.get("code"); }
+    public synchronized String generateOneTimeCode() {
+        String value = newCode();
+        d.put("oneTimeCode", value);
+        d.put("oneTimeCodeExpiresAt", System.currentTimeMillis() + 5 * 60_000L);
+        save();
+        securityEvent("one_time_pairing_code_created", "", "Created a single-use pairing code valid for five minutes");
+        return value;
+    }
+    public synchronized String oneTimeCode() {
+        Object raw = d.get("oneTimeCode"), expiry = d.get("oneTimeCodeExpiresAt");
+        if (!(raw instanceof String value) || !(expiry instanceof Number n) || n.longValue() <= System.currentTimeMillis()) return null;
+        return value;
+    }
+    public synchronized long oneTimeCodeExpiresAt() {
+        return oneTimeCode() == null ? 0L : ((Number) d.get("oneTimeCodeExpiresAt")).longValue();
+    }
+    public synchronized boolean consumeOneTimeCode(String expected) {
+        String active = oneTimeCode();
+        if (active == null || expected == null || !MessageDigest.isEqual(
+                active.getBytes(StandardCharsets.US_ASCII), expected.getBytes(StandardCharsets.US_ASCII))) return false;
+        d.remove("oneTimeCode");
+        d.remove("oneTimeCodeExpiresAt");
+        save();
+        securityEvent("one_time_pairing_code_consumed", "", "Single-use pairing code was consumed after authenticated pairing");
+        return true;
+    }
     public synchronized String regenerateCode() {
         d.put("code", newCode()); save();
         securityEvent("pairing_code_regenerated", "", "Local device pairing code was rotated");
@@ -518,10 +544,27 @@ public final class Config {
     public synchronized boolean peerBlocked(String id) { return blockedPeers().contains(id); }
 
     public synchronized void setPeerCode(String id, String code) {
-        peerEntry(id).put("code", code);
+        Map<String, Object> peer = peerEntry(id);
+        peer.put("code", code);
+        peer.put("pairingConfirmationPending", true);
         blockedPeers().remove(id);
         save();
         securityEvent("peer_pairing_credential_updated", id, "Saved or refreshed the peer pairing credential");
+    }
+
+    public synchronized boolean peerPairingConfirmationPending(String id) {
+        Object value = peersMap().get(id);
+        return value instanceof Map<?, ?> peer && Boolean.TRUE.equals(peer.get("pairingConfirmationPending"));
+    }
+
+    /** Finalize first contact and optionally replace a temporary code with the long-lived session code. */
+    public synchronized void completePeerPairing(String id, String permanentCode) {
+        Map<String, Object> peer = peerEntry(id);
+        if (permanentCode != null && normalizeCode(permanentCode).length() == CODE_LENGTH)
+            peer.put("code", normalizeCode(permanentCode));
+        peer.remove("pairingConfirmationPending");
+        save();
+        securityEvent("peer_pairing_completed", id, "Completed secure device pairing and stored the persistent session credential");
     }
 
     public synchronized void clearPeerCode(String id) {
@@ -529,6 +572,7 @@ public final class Config {
         if (value instanceof Map<?, ?> raw) {
             @SuppressWarnings("unchecked") Map<String, Object> peer = (Map<String, Object>) raw;
             peer.remove("code");
+            peer.remove("pairingConfirmationPending");
             peer.put("autoAccept", false);
             if (!blockedPeers().contains(id)) blockedPeers().add(id);
             save();
