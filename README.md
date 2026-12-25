@@ -41,15 +41,15 @@ JavaFX 21 is used so the application remains compatible with Java 17. No Python 
 
 ## Download and install
 
-KitsuneLink is distributed as a native installer for each desktop platform:
+KitsuneLink is distributed as a native installer for each desktop platform. The branded download page is `docs/download.html` (publish the `docs/` folder with GitHub Pages to make it public):
 
-- **Windows:** `KitsuneLink-<version>.exe` — run the installer and follow the prompts.
-- **Linux (Debian, Ubuntu, Linux Mint and derivatives):** `kitsunelink_<version>_amd64.deb` — install with `sudo apt install ./kitsunelink_1.1.0_amd64.deb` (or open it with your software installer).
-- **macOS:** `KitsuneLink-<version>.dmg` — open the disk image and move KitsuneLink into Applications.
+- **Windows:** `KitsuneLink-Setup-<version>.exe` — run the installer and follow the prompts.
+- **Linux (Debian, Ubuntu, Linux Mint and derivatives):** `KitsuneLink-<version>-amd64.deb` — install with `sudo apt install ./KitsuneLink-1.1.0-amd64.deb` (or open it with your software installer).
+- **macOS:** `KitsuneLink-<version>-macOS.dmg` — open the disk image and move KitsuneLink into Applications.
 
 Installers bundle a private Java runtime, so end users do not need to install Java or Maven separately. Linux `.deb` packages are built for the runner architecture (currently x86-64). Windows and macOS installers are built on their respective operating systems; packages are not cross-compiled.
 
-When a version tag such as `v1.1.0` is pushed, GitHub Actions builds all three platform installers and attaches them to that GitHub Release. Before a release is published, successful workflow artifacts can be downloaded from the workflow run's **Artifacts** section. Checksums are included alongside the installer files.
+The desktop launchers, Windows installer, Linux package and macOS disk image use a generated KitsuneLink fox icon. Installer filenames are stable and platform-specific. When a version tag such as `v1.1.0` is pushed, GitHub Actions builds all three platform installers and attaches them to that GitHub Release. Before a release is published, successful workflow artifacts can be downloaded from the workflow run's **Artifacts** section. Checksums are included alongside the installer files.
 
 For maintainers, run `scripts\package-native.bat exe` on Windows, `bash scripts/package-native.sh deb` on Debian/Ubuntu, or `bash scripts/package-native.sh dmg` on macOS. Building installers requires JDK 21 with `jpackage`, Maven 3.9+, and the platform packaging prerequisites (WiX on Windows; `dpkg-deb` for Debian packages). See `docs/PACKAGING.md` for details.
 
