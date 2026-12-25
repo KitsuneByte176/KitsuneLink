@@ -614,9 +614,11 @@ final class DesktopTabs {
             code.setText(UiSupport.str(me, "code", "-----"));
             String temporary = UiSupport.str(me, "oneTimeCode", "");
             long temporaryExpiry = UiSupport.num(me, "oneTimeCodeExpiresAt");
+            String reservedBy = UiSupport.str(me, "oneTimeCodeReservedBy", "");
             oneTimeCode.setText(temporary.isBlank() || temporaryExpiry <= System.currentTimeMillis()
                     ? "No active one-time code"
-                    : "One-time code: " + temporary + "  ·  expires " + UiSupport.when(temporaryExpiry));
+                    : "One-time code: " + temporary + "  ·  expires " + UiSupport.when(temporaryExpiry)
+                    + (reservedBy.isBlank() ? "" : "\\nReserved for device " + reservedBy.substring(0, Math.min(8, reservedBy.length())) + " until pairing is confirmed."));
             List<Map<String, Object>> list = UiSupport.maps(state.get("peers"));
             String selectedFilter = deviceFilter.getValue();
             List<String> filters = new ArrayList<>(List.of("All devices", "Online", "Offline", "Favourites", "Paired", "Needs pairing", "Revoked"));
