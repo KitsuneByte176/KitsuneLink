@@ -82,6 +82,7 @@ def encode_png(w, h, rgba):
 sizes=[16,32,48,64,128,256,512,1024]
 pngs={s:make_png(s) for s in sizes}
 (OUT/"KitsuneLink.png").write_bytes(pngs[1024])
+(ROOT/"docs"/"KitsuneLink.png").write_bytes(pngs[1024])
 (MOBILE_ASSETS/"kitsunelink.png").write_bytes(pngs[1024])
 (DESKTOP_RESOURCES/"kitsunelink.png").write_bytes(pngs[1024])
 entries=[]
