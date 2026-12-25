@@ -329,9 +329,6 @@ public final class PhoneFeature implements Feature {
         Path dir = uploadDir();
         if (Files.isSymbolicLink(dir)) { json(ex, 500, Json.map("ok", false, "error", "The receive folder is not safe to use")); return; }
         Files.createDirectories(dir);
-        if (Files.getFileStore(dir).getUsableSpace() < size + (100L << 20)) {
-            json(ex, 507, Json.map("ok", false, "error", "Not enough free space on the PC")); return;
-        }
         synchronized (resumableUploads) {
             pruneResumableUploads();
             ResumableUpload existing = resumeId == null ? null : resumableUploads.get(resumeId);
@@ -342,6 +339,9 @@ public final class PhoneFeature implements Feature {
                 existing.touched = System.currentTimeMillis();
                 json(ex, 200, Json.map("ok", true, "uploadId", existing.id, "offset", existing.received, "chunkSize", UPLOAD_CHUNK));
                 return;
+            }
+            if (Files.getFileStore(dir).getUsableSpace() < size + (100L << 20)) {
+                json(ex, 507, Json.map("ok", false, "error", "Not enough free space on the PC")); return;
             }
             if (resumableUploads.size() >= 32) {
                 json(ex, 503, Json.map("ok", false, "error", "Too many paused phone uploads; finish or retry one first")); return;
