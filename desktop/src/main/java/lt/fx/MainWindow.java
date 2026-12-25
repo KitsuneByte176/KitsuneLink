@@ -320,13 +320,13 @@ public final class MainWindow {
 
     public void applyTheme(Scene scene, String choice) { applyTheme(scene, choice, savedAccent()); }
     public void applyTheme(Scene scene, String choice, String accent) {
-        themeChoice = Set.of("system", "light", "dark", "black").contains(choice) ? choice : "system";
+        themeChoice = Set.of("system", "light", "dark", "black", "fox").contains(choice) ? choice : "system";
         String safeAccent = accent != null && accent.matches("#[0-9a-fA-F]{6}") ? accent.toUpperCase(Locale.ROOT) : "#168F83";
         appearancePrefs().put("theme", themeChoice);
         appearancePrefs().put("accent", safeAccent);
         scene.getStylesheets().clear();
         String resolved = ThemeManager.resolve(themeChoice);
-        String css = "/lt/fx/" + ("light".equals(resolved) ? "light.css" : "black".equals(resolved) ? "black.css" : "dark.css");
+        String css = "/lt/fx/" + ("light".equals(resolved) ? "light.css" : "black".equals(resolved) ? "black.css" : "fox".equals(resolved) ? "fox.css" : "dark.css");
         scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource(css)).toExternalForm());
         String accentCss = ThemeManager.accentStylesheet(safeAccent);
         if (accentCss != null) scene.getStylesheets().add(accentCss);
