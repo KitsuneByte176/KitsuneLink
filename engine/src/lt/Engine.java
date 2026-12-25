@@ -272,8 +272,10 @@ public final class Engine {
             throw new ApiError(401, "Wrong pairing code for " + p.name + ". Check the code shown on that device.");
         } catch (IOException e) {
             closeQuietly(s);
-            p.failed = true;
-            throw new ApiError(502, "Can't reach " + p.name + " (" + e.getMessage() + ")");
+            boolean needsEncryption = e.getMessage() != null && e.getMessage().startsWith("One-time pairing requires encryption");
+            p.failed = !needsEncryption;
+            throw new ApiError(needsEncryption ? 400 : 502,
+                    needsEncryption ? e.getMessage() : "Can't reach " + p.name + " (" + e.getMessage() + ")");
         } catch (RuntimeException e) {
             closeQuietly(s);
             throw new IOException("Could not finalize secure device pairing", e);
