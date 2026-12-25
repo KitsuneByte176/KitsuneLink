@@ -2,6 +2,7 @@ package lt;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 /** One-time codes expire, are consumed once, and exchange into the unchanged persistent credential. */
 public final class OneTimePairingCodeRegression {
@@ -33,6 +34,14 @@ public final class OneTimePairingCodeRegression {
             restarted.completePeerPairing("peer-a", persistent);
             check(!restarted.peerPairingConfirmationPending("peer-a"), "pairing confirmation flag is cleared");
             check(restarted.peerCode("peer-a").equals(persistent), "temporary credential is replaced with persistent session credential");
+
+            String expiring = restarted.generateOneTimeCode();
+            Map<String, Object> persisted = Json.parseObject(Files.readString(home.resolve("config.json")));
+            persisted.put("oneTimeCodeExpiresAt", System.currentTimeMillis() - 1);
+            Files.writeString(home.resolve("config.json"), Json.write(persisted));
+            Config expired = new Config(home);
+            check(expired.oneTimeCode() == null, "expired code is rejected after restart");
+            check(!expired.consumeOneTimeCode(expiring), "expired code cannot be consumed");
             System.out.println("OneTimePairingCodeRegression: PASS");
         } finally {
             try (var walk = Files.walk(home)) {
