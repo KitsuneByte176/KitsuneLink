@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -104,6 +104,8 @@ jobs:
             type: deb
           - os: windows-latest
             type: exe
+          - os: macos-latest
+            type: dmg
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -128,8 +130,18 @@ jobs:
       - name: Generate package checksums
         shell: bash
         run: |
-          cd desktop/target/dist
-          sha256sum * > SHA256SUMS.txt
+          python - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          root = Path("desktop/target/dist")
+          files = sorted(p for p in root.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt")
+          if not files:
+              raise SystemExit("No installer files were produced")
+          (root / "SHA256SUMS.txt").write_text(
+              "".join(f"{sha256(p.read_bytes()).hexdigest()}  {p.name}\\n" for p in files),
+              encoding="utf-8",
+          )
+          PY
       - name: Upload native installer
         uses: actions/upload-artifact@v4
         with:
