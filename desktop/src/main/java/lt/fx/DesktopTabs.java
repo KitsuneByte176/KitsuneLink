@@ -1495,6 +1495,7 @@ final class DesktopTabs {
         private final TextField scheduleStart = new TextField("22:00");
         private final TextField scheduleEnd = new TextField("07:00");
         private final TextField scheduleSpeed = new TextField("0.5");
+        private final Label updateInfo = new Label("Checking GitHub for updates…");
         private final Label info = muted("");
         private Map<String, Object> state;
         private boolean loaded;
@@ -1545,6 +1546,9 @@ final class DesktopTabs {
                     new HBox(8, muted("Limit (MB/s)"), scheduleSpeed),
                     muted("Repeats daily, including overnight windows. Outside this window the normal speed limit applies.")));
             form.addRow(12, new Label("Right-click menu"), rightClick);
+            Button checkUpdates = button("Check now", this::checkUpdates);
+            updateInfo.setWrapText(true);
+            form.addRow(13, new Label("Software updates"), new VBox(5, updateInfo, checkUpdates));
             Button wake = button("Wake a device on the network…", () -> {
                 String mac = UiSupport.input(win.stage(), "Wake-on-LAN", "Enter the sleeping device's wired or Wi-Fi MAC address:", "");
                 if (mac == null || mac.isBlank()) return;
@@ -1560,9 +1564,24 @@ final class DesktopTabs {
         }
         void onState(Map<String, Object> state) {
             this.state = state;
+            Map<String, Object> update = (Map<String, Object>) state.getOrDefault("update", Map.of());
+            String updateStatus = UiSupport.str(update, "status", "checking");
+            if (updateStatus.equals("checking")) updateInfo.setText("Checking GitHub Releases for a newer stable version…");
+            else if (updateStatus.equals("error")) updateInfo.setText("Update check unavailable: " + UiSupport.str(update, "error"));
+            else if (UiSupport.bool(update, "available")) updateInfo.setText("Update available: " + UiSupport.str(update, "releaseName", UiSupport.str(update, "latestVersion")) + " (" + UiSupport.str(update, "latestVersion") + ")\n" + UiSupport.str(update, "url"));
+            else updateInfo.setText("You're running the latest release (" + UiSupport.str(update, "currentVersion", "unknown") + ").");
             Map<String, Object> me = (Map<String, Object>) state.getOrDefault("self", Map.of());
             info.setText("KitsuneLink " + UiSupport.str(me, "version") + "\nOther devices connect to this PC on TCP port " + UiSupport.num(me, "tcpPort") + "; discovery uses UDP port " + UiSupport.num(me, "discoveryPort") + ".\n\nFeatures loaded: " + String.join(", ", ((List<Object>) state.getOrDefault("features", List.of())).stream().map(String::valueOf).toList()));
             if (!loaded) reload();
+        }
+        private void checkUpdates() {
+            updateInfo.setText("Checking GitHub Releases…");
+            win.async(() -> win.client.post("/api/update/check", Map.of()), result -> {
+                String status = UiSupport.str(result, "status", "checking");
+                if (status.equals("error")) updateInfo.setText("Update check unavailable: " + UiSupport.str(result, "error"));
+                else if (UiSupport.bool(result, "available")) updateInfo.setText("Update available: " + UiSupport.str(result, "latestVersion") + "\n" + UiSupport.str(result, "url"));
+                else updateInfo.setText("You're running the latest release (" + UiSupport.str(result, "currentVersion", "unknown") + ").");
+            }, ex -> updateInfo.setText("Update check unavailable: " + MainWindow.shortError(ex)));
         }
         private void reload() {
             if (state == null) return;
