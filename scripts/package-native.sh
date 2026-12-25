@@ -51,6 +51,7 @@ ARGS=(
   --app-version "$VERSION"
   --vendor KitsuneLink
   --description "Secure local-network file transfer and folder synchronization"
+  --icon "$ICON"
   --input "$INPUT"
   --module-path "$INPUT/lib"
   --add-modules javafx.controls,javafx.media,java.net.http,jdk.httpserver,java.prefs,java.desktop,java.logging,jdk.unsupported,jdk.management
