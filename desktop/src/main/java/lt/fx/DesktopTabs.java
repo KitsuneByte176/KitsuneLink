@@ -1215,6 +1215,8 @@ final class DesktopTabs {
         private final ListView<Map<String, Object>> list = new ListView<>();
         private final TextArea view = new TextArea();
         private final CheckBox autoCopy = new CheckBox("Copy incoming text to my clipboard automatically");
+        private final CheckBox autoSend = new CheckBox("Automatically send clipboard changes to the selected device");
+        private String lastAutoSent = null;
         private final Preferences prefs = Preferences.userNodeForPackage(ClipboardTab.class);
         private final Set<String> seen = new HashSet<>();
         private boolean firstState = true;
@@ -1227,6 +1229,10 @@ final class DesktopTabs {
             Button sendTyped = button("Send text below", this::sendTyped);
             sendBox.setPromptText("Type or paste text to send to the other device…"); sendBox.setPrefRowCount(4); sendBox.setWrapText(true);
             autoCopy.setSelected(prefs.getBoolean("autocopy", false)); autoCopy.selectedProperty().addListener((o, a, b) -> prefs.putBoolean("autocopy", b));
+            autoSend.setSelected(prefs.getBoolean("autosend", false)); autoSend.selectedProperty().addListener((o, a, b) -> {
+                prefs.putBoolean("autosend", b);
+                if (b) lastAutoSent = Clipboard.getSystemClipboard().getString();
+            });
             HBox sendRow = buttonRow(new Label("Send to:"), peer, sendClipboard, sendTyped);
             view.setEditable(false); view.setWrapText(true);
             list.setCellFactory(v -> new ListCell<>() { @Override protected void updateItem(Map<String, Object> item, boolean empty) {
@@ -1238,7 +1244,7 @@ final class DesktopTabs {
             SplitPane split = new SplitPane(list, view); split.setOrientation(Orientation.HORIZONTAL); split.setDividerPositions(0.36); VBox.setVgrow(split, Priority.ALWAYS);
             HBox historyActions = buttonRow(button("Copy", () -> { if (!view.getText().isEmpty()) { UiSupport.copy(view.getText()); win.setStatus("Copied"); } }),
                     button("Delete", this::deleteSelected), button("Clear all", this::clearAll));
-            getChildren().addAll(sectionTitle("Send text between paired devices"), sendRow, sendBox, autoCopy,
+            getChildren().addAll(sectionTitle("Send text between paired devices"), sendRow, sendBox, autoCopy, autoSend,
                     sectionTitle("Recent clipboard messages"), split, historyActions,
                     muted("Texts are kept in memory only and disappear when KitsuneLink closes. Only paired devices can send you text."));
         }
@@ -1253,14 +1259,29 @@ final class DesktopTabs {
             List<Map<String, Object>> texts = UiSupport.maps(state.get("texts"));
             if (firstState) {
                 texts.forEach(t -> seen.add(UiSupport.str(t, "id")));
+                lastAutoSent = Clipboard.getSystemClipboard().getString();
                 firstState = false;
             } else {
                 for (Map<String, Object> t : texts) {
                     String id = UiSupport.str(t, "id");
                     if (seen.add(id) && UiSupport.str(t, "dir").equals("in")) {
                         win.setStatus("Text received from " + UiSupport.str(t, "peerName"));
-                        if (autoCopy.isSelected()) win.async(() -> win.client.get("/api/text/get", Map.of("id", id)), result -> UiSupport.copy(UiSupport.str(result, "text")));
+                        if (autoCopy.isSelected()) win.async(() -> win.client.get("/api/text/get", Map.of("id", id)), result -> {
+                            String received = UiSupport.str(result, "text");
+                            lastAutoSent = received;
+                            UiSupport.copy(received);
+                        });
                     }
+                }
+            }
+            if (autoSend.isSelected() && peer.getValue() != null) {
+                String clipboard = Clipboard.getSystemClipboard().getString();
+                if (clipboard != null && !clipboard.isBlank() && clipboard.length() <= 200_000 && !clipboard.equals(lastAutoSent)) {
+                    lastAutoSent = clipboard;
+                    String peerId = UiSupport.str(peer.getValue(), "id");
+                    win.async(() -> win.client.post("/api/text/send", body("peerId", peerId, "text", clipboard)),
+                            result -> win.setStatus("Clipboard synced to " + UiSupport.str(peer.getValue(), "name")),
+                            ex -> win.setStatus("Clipboard sync failed: " + MainWindow.shortError(ex)));
                 }
             }
             String next = texts.stream().map(t -> UiSupport.str(t, "id")).reduce("", (a, b) -> a + ";" + b);
