@@ -15,13 +15,17 @@ mkdir -p "$INPUT"
 cp "$ROOT/desktop/target/kitsunelink-desktop-$VERSION.jar" "$INPUT/"
 rm -rf "$ROOT/desktop/target/dist"
 mkdir -p "$ROOT/desktop/target/dist"
-jpackage \
+EXTRA=()
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXTRA+=(--win-console) ;; esac
+jpackage "${EXTRA[@]}" \
   --type app-image \
   --name KitsuneLink \
   --app-version "$VERSION" \
   --vendor KitsuneLink \
   --description "Secure local-network file transfer and folder synchronization" \
   --input "$INPUT" \
+  --module-path "$INPUT/lib" \
+  --add-modules javafx.controls,javafx.media,java.net.http,jdk.httpserver,java.prefs,java.desktop,java.logging,jdk.unsupported \
   --main-jar "kitsunelink-desktop-$VERSION.jar" \
   --main-class lt.fx.LanTransferApp \
   --dest "$ROOT/desktop/target/dist"

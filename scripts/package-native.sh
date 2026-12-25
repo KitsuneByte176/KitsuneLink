@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Build a native KitsuneLink installer on the target operating system.
+# Linux: deb (requires dpkg-deb); Windows: exe (requires WiX); macOS: dmg.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+TYPE="${1:-}"
+if [[ -z "$TYPE" ]]; then
+  case "$(uname -s)" in
+    Linux*) TYPE=deb ;;
+    MINGW*|MSYS*|CYGWIN*) TYPE=exe ;;
+    Darwin*) TYPE=dmg ;;
+    *) echo "Unsupported host OS: $(uname -s). Pass a supported jpackage type." >&2; exit 2 ;;
+  esac
+fi
+case "$TYPE" in
+  deb|rpm|exe|msi|dmg|pkg|app-image) ;;
+  *) echo "Unsupported installer type '$TYPE' (use deb, rpm, exe, msi, dmg, pkg, or app-image)." >&2; exit 2 ;;
+esac
+command -v mvn >/dev/null 2>&1 || { echo "Apache Maven 3.9+ is required" >&2; exit 1; }
+command -v jpackage >/dev/null 2>&1 || { echo "JDK jpackage tool is required" >&2; exit 1; }
+VERSION="$(sed -n 's/.*VERSION = "\([^"]*\)".*/\1/p' engine/src/lt/Engine.java | head -1)"
+DESKTOP_VERSION="$(sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' desktop/pom.xml | head -1)"
+[[ -n "$VERSION" && "$VERSION" == "$DESKTOP_VERSION" ]] || { echo "Engine/desktop version mismatch" >&2; exit 1; }
+
+case "$TYPE" in
+  deb) command -v dpkg-deb >/dev/null 2>&1 || { echo "dpkg-deb is required to build .deb installers" >&2; exit 1; } ;;
+  rpm) command -v rpmbuild >/dev/null 2>&1 || { echo "rpmbuild is required to build .rpm installers" >&2; exit 1; } ;;
+  exe|msi)
+    if ! command -v candle >/dev/null 2>&1 && ! command -v wix >/dev/null 2>&1; then
+      echo "WiX Toolset is required by jpackage to build Windows installers" >&2; exit 1
+    fi
+    ;;
+esac
+
+mvn --batch-mode --no-transfer-progress -f desktop/pom.xml clean package -DskipTests
+INPUT="$ROOT/desktop/target/app-input"
+mkdir -p "$INPUT"
+cp "$ROOT/desktop/target/kitsunelink-desktop-$VERSION.jar" "$INPUT/"
+rm -rf "$ROOT/desktop/target/dist"
+mkdir -p "$ROOT/desktop/target/dist"
+ARGS=(
+  --type "$TYPE"
+  --name KitsuneLink
+  --app-version "$VERSION"
+  --vendor KitsuneLink
+  --description "Secure local-network file transfer and folder synchronization"
+  --input "$INPUT"
+  --module-path "$INPUT/lib"
+  --add-modules javafx.controls,javafx.media,java.net.http,jdk.httpserver,java.prefs,java.desktop,java.logging,jdk.unsupported
+  --main-jar "kitsunelink-desktop-$VERSION.jar"
+  --main-class lt.fx.LanTransferApp
+  --dest "$ROOT/desktop/target/dist"
+)
+case "$TYPE" in
+  deb)
+    ARGS+=(--linux-package-name kitsunelink --linux-app-category Utility --linux-shortcut)
+    ;;
+  rpm)
+    ARGS+=(--linux-package-name kitsunelink --linux-app-category Utility --linux-shortcut)
+    ;;
+  exe|msi)
+    ARGS+=(--win-menu --win-menu-group KitsuneLink --win-shortcut --win-dir-chooser --win-per-user-install)
+    ;;
+  dmg|pkg)
+    ARGS+=(--mac-package-identifier lt.kitsunelink.desktop --mac-package-name KitsuneLink)
+    ;;
+esac
+jpackage "${ARGS[@]}"
+echo "Created KitsuneLink $VERSION $TYPE package(s) under desktop/target/dist"

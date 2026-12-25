@@ -21,12 +21,12 @@ done
 
 bash -n engine/build.sh engine/test/run-regressions.sh scripts/release-preflight.sh run.sh
 if ! grep -q 'macos-latest' .github/workflows/build.yml || ! grep -q 'windows-latest' .github/workflows/build.yml || ! grep -q 'ubuntu-latest' .github/workflows/build.yml; then
-  echo "ERROR: CI matrix does not cover Linux, Windows and macOS" >&2
+  echo "ERROR: CI matrix does not cover Linux and Windows" >&2
   exit 1
 fi
 
 echo "Release preflight: PASS"
 echo "Version: $ENGINE_VERSION"
 echo "Java: $(java -version 2>&1 | head -1)"
-echo "Platform CI definitions: Linux, Windows, macOS"
+echo "Platform CI definitions: Linux, Windows"
 echo "Note: this local preflight does not claim remote CI or native platform execution."

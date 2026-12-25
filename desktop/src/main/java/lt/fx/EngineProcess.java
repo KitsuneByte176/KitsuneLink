@@ -30,11 +30,7 @@ public final class EngineProcess {
         }
 
         String java = findJava();
-        Path jar = findEngineJar();
-        if (jar == null) {
-            throw new IOException("engine/lantransfer-engine.jar is missing. Build it with engine/build.bat or engine/build.sh first.");
-        }
-        ProcessBuilder pb = new ProcessBuilder(java, "-jar", jar.toString());
+        ProcessBuilder pb = engineCommand(java);
         pb.directory(projectRoot().toFile());
         pb.redirectErrorStream(true);
         process = pb.start();
@@ -113,6 +109,21 @@ public final class EngineProcess {
         if (Files.isDirectory(cwd.resolve("engine"))) return cwd;
         if (Files.isDirectory(cwd.resolve("../engine"))) return cwd.resolve("..").normalize();
         return cwd;
+    }
+
+    /** Packaged app: the engine classes are inside this same jar. Dev checkout: use engine/lantransfer-engine.jar. */
+    private static ProcessBuilder engineCommand(String java) throws IOException {
+        try {
+            Path self = Path.of(EngineProcess.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            if (Files.isRegularFile(self) && self.toString().endsWith(".jar")) {
+                return new ProcessBuilder(java, "-cp", self.toString(), "lt.Main");
+            }
+        } catch (Exception ignored) { }
+        Path jar = findEngineJar();
+        if (jar == null) {
+            throw new IOException("engine/lantransfer-engine.jar is missing. Build it with engine/build.bat or engine/build.sh first.");
+        }
+        return new ProcessBuilder(java, "-jar", jar.toString());
     }
 
     private static Path findEngineJar() {
