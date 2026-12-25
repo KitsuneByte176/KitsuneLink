@@ -29,6 +29,7 @@ footer{border-top:1px solid #334155;margin-top:26px;padding-top:18px;font-size:.
 <a class="download" id="linux" href="https://github.com/KitsuneByte176/KitsuneLink/releases/latest"><strong>Linux</strong><span>Debian / Ubuntu 64-bit (.deb)</span></a>
 <a class="download" id="macos" href="https://github.com/KitsuneByte176/KitsuneLink/releases/latest"><strong>macOS</strong><span>Disk image (.dmg)</span></a>
 </section>
+<p class="small" id="mobile-note" hidden>Android and iPhone apps are still being validated. For now, use the built-in Phone tab on your KitsuneLink desktop to connect from your mobile browser.</p>
 <p class="small">Not seeing a published release yet? You can inspect successful test builds and their downloadable artifacts in GitHub Actions.</p>
 <footer><a href="https://github.com/KitsuneByte176/KitsuneLink/releases">All releases</a> · <a href="https://github.com/KitsuneByte176/KitsuneLink/actions">Builds and test artifacts</a> · <a href="https://github.com/KitsuneByte176/KitsuneLink">Source code</a></footer>
 </main>
@@ -49,7 +50,9 @@ footer{border-top:1px solid #334155;margin-top:26px;padding-top:18px;font-size:.
   status.textContent='Latest stable release: '+release.tag_name+(win||lin||mac?' · download links updated':' · installer assets are not attached yet');
  }catch(e){status.textContent='No stable installer release is published yet. Check GitHub Actions for successful test builds.';}
  const ua=navigator.userAgent.toLowerCase();
- const key=ua.includes('windows')?'windows':ua.includes('mac')?'macos':ua.includes('linux')?'linux':null;
+ const isMobile=/android|iphone|ipad|ipod/.test(ua);
+ if(isMobile){document.getElementById('mobile-note').hidden=false;}
+ const key=ua.includes('windows')?'windows':ua.includes('mac')?'macos':(!isMobile&&ua.includes('linux'))?'linux':null;
  if(key) links[key].style.borderColor='#60a5fa';
 })();
 </script>
