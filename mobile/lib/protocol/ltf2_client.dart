@@ -187,7 +187,7 @@ abstract final class Ltf2Client {
   }
 
   static Future<Uint8List> _sha256(List<int> bytes) async {
-    final digest = await Hash.sha256().hash(bytes);
+    final digest = await Sha256().hash(bytes);
     return Uint8List.fromList(digest.bytes);
   }
 
