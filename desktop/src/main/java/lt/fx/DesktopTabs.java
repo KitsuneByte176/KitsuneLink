@@ -1444,6 +1444,10 @@ final class DesktopTabs {
         private final TextField speed = new TextField();
         private final ComboBox<Integer> parallel = new ComboBox<>();
         private final ComboBox<String> receiveOrganization = new ComboBox<>();
+        private final CheckBox bandwidthSchedule = new CheckBox("Enable scheduled bandwidth limit");
+        private final TextField scheduleStart = new TextField("22:00");
+        private final TextField scheduleEnd = new TextField("07:00");
+        private final TextField scheduleSpeed = new TextField("0.5");
         private final Label info = muted("");
         private Map<String, Object> state;
         private boolean loaded;
@@ -1489,7 +1493,11 @@ final class DesktopTabs {
                 rightClick.setDisable(true);
                 rightClick.setTooltip(new Tooltip("Available in the installed app (not when running from source)"));
             }
-            form.addRow(11, new Label("Right-click menu"), rightClick);
+            form.addRow(11, new Label("Bandwidth schedule"), new VBox(5, bandwidthSchedule,
+                    new HBox(8, muted("From"), scheduleStart, muted("until"), scheduleEnd, muted("local time")),
+                    new HBox(8, muted("Limit (MB/s)"), scheduleSpeed),
+                    muted("Repeats daily, including overnight windows. Outside this window the normal speed limit applies.")));
+            form.addRow(12, new Label("Right-click menu"), rightClick);
             Button quit = button("Quit KitsuneLink completely", win::quitCompletely);
             VBox note = new VBox(5, sectionTitle("Security"), muted("Encryption protects files while they travel across Wi-Fi. A transfer is encrypted if either device has encryption enabled. Turning it off may be slightly faster, but files are readable to anyone who can observe the network."));
             HBox actions = buttonRow(button("Save settings", this::save), button("Undo changes", this::reload));
@@ -1511,6 +1519,11 @@ final class DesktopTabs {
             receiveOrganization.setValue(switch (UiSupport.str(me, "receiveOrganization", "sender")) {
                 case "type" -> "By file type"; case "flat" -> "One folder"; default -> "By sender";
             });
+            bandwidthSchedule.setSelected(UiSupport.bool(me, "bandwidthScheduleEnabled"));
+            scheduleStart.setText(UiSupport.str(me, "bandwidthScheduleStart", "22:00"));
+            scheduleEnd.setText(UiSupport.str(me, "bandwidthScheduleEnd", "07:00"));
+            long scheduledKB = UiSupport.num(me, "bandwidthScheduleLimitKB", 512);
+            scheduleSpeed.setText(String.format(Locale.ROOT, "%.2f", scheduledKB / 1024.0).replaceAll("\\.?0+$", ""));
             try { accent.setValue(javafx.scene.paint.Color.web(win.savedAccent())); } catch (IllegalArgumentException ignored) { accent.setValue(javafx.scene.paint.Color.web("#168F83")); }
             theme.setValue(switch (win.themeChoice()) { case "dark" -> "Dark"; case "black" -> "Black"; case "light" -> "Light"; default -> "System"; });
             loaded = true;
@@ -1532,7 +1545,20 @@ final class DesktopTabs {
             String organization = switch (receiveOrganization.getValue() == null ? "By sender" : receiveOrganization.getValue()) {
                 case "By file type" -> "type"; case "One folder" -> "flat"; default -> "sender";
             };
-            Map<String, Object> data = body("speedLimitKB", Math.round(mbps * 1024), "maxConcurrent", parallel.getValue() == null ? 2 : parallel.getValue(), "receiveOrganization", organization, "name", name.getText(), "downloadDir", folder.getText(), "encryption", encryption.isSelected(),
+            double scheduledMbps;
+            try {
+                scheduledMbps = scheduleSpeed.getText().isBlank() ? 0.5 : Double.parseDouble(scheduleSpeed.getText().trim().replace(',', '.'));
+                java.time.LocalTime a = java.time.LocalTime.parse(scheduleStart.getText().trim());
+                java.time.LocalTime b = java.time.LocalTime.parse(scheduleEnd.getText().trim());
+                if (scheduledMbps <= 0 || a.equals(b)) throw new IllegalArgumentException();
+            } catch (RuntimeException bad) {
+                UiSupport.warn(win.stage(), "Bandwidth schedule", "Enter valid 24-hour times (HH:mm), different start/end times, and a speed above 0 MB/s.");
+                return;
+            }
+            Map<String, Object> data = body("speedLimitKB", Math.round(mbps * 1024), "maxConcurrent", parallel.getValue() == null ? 2 : parallel.getValue(), "receiveOrganization", organization,
+                    "bandwidthScheduleEnabled", bandwidthSchedule.isSelected(), "bandwidthScheduleStart", scheduleStart.getText().trim(),
+                    "bandwidthScheduleEnd", scheduleEnd.getText().trim(), "bandwidthScheduleLimitKB", Math.round(scheduledMbps * 1024),
+                    "name", name.getText(), "downloadDir", folder.getText(), "encryption", encryption.isSelected(),
                     "notifications", notifications.isSelected());
             win.async(() -> win.client.post("/api/settings", data), result -> { win.setStatus("Settings saved"); win.pollNow(); },
                     ex -> UiSupport.warn(win.stage(), "Settings", MainWindow.shortError(ex)));
