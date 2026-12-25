@@ -5,6 +5,14 @@ import java.util.Comparator;
 
 /** Ensures an older partial config upgrades in place without losing user data or identity. */
 public final class ConfigUpgradeRegression {
+    private static String jsonString(String value) {
+    return "\"" + value
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t") + "\"";
+}
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("kitsunelink-config-upgrade-");
         try {
