@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class SecureChannelOneTimePairingRegression {
     public static void main(String[] args) throws Exception {
         String persistent = "ABCD2345EF";
-        String temporary = "JKLM6789NP";
+        String temporary = "JKMN6789PQ";
         KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
         SecureChannel.Identity serverIdentity = new SecureChannel.Identity("server-id", "Server", generator.generateKeyPair());
         SecureChannel.Identity clientIdentity = new SecureChannel.Identity("client-id", "Client", generator.generateKeyPair());
