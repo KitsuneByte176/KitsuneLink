@@ -252,6 +252,12 @@ public final class Engine {
                 ch.close();
                 throw new IOException("Device identity key changed. Connection rejected; verify the device before re-pairing.");
             }
+            if (cfg.peerPairingConfirmationPending(peerId)) {
+                ch.sendJson(Json.map("op", "pairing.confirm"));
+                Map<String, Object> confirmation = ch.recvJson();
+                String permanentCode = Json.str(confirmation, "permanentCode", "");
+                cfg.completePeerPairing(peerId, Json.bool(confirmation, "ok", false) ? permanentCode : null);
+            }
             p.failed = false;
             if (p.manual) p.lastSeen = System.currentTimeMillis();
             return ch;
@@ -290,6 +296,8 @@ public final class Engine {
                 "name", cfg.deviceName(),
                 "identityFingerprint", Config.fingerprint(cfg.deviceKeyPair().getPublic().getEncoded()),
                 "code", Config.formatCode(cfg.code()),
+                "oneTimeCode", cfg.oneTimeCode() == null ? "" : Config.formatCode(cfg.oneTimeCode()),
+                "oneTimeCodeExpiresAt", cfg.oneTimeCodeExpiresAt(),
                 "encryption", cfg.encryption(),
                 "autoAccept", cfg.autoAccept(),
                 "notifications", cfg.notifications(),
@@ -377,6 +385,12 @@ public final class Engine {
     // ---------- core HTTP routes ----------
 
     private void registerCore() {
+        registerOp("pairing.confirm", (session, req) -> {
+            if (session.ch.authenticatedWithOneTimeCode())
+                session.ch.sendJson(Json.map("ok", true, "permanentCode", cfg.code()));
+            else
+                session.ch.sendJson(Json.map("ok", true));
+        });
         registerOp("diag.ping", (session, req) -> {
             String nonce = Json.str(req, "nonce", "");
             if (nonce.isBlank() || nonce.length() > 96) throw new IOException("Invalid diagnostic ping nonce");
@@ -478,6 +492,12 @@ public final class Engine {
             catch (IOException ex) { throw new ApiError(502, "Could not send Wake-on-LAN packet: " + ex.getMessage()); }
             cfg.securityEvent("wake_on_lan_sent", "", "Sent a Wake-on-LAN packet to " + mac);
             return Json.map("ok", true);
+        });
+
+        registerRoute("POST", "/api/code/one-time", r -> {
+            String value = cfg.generateOneTimeCode();
+            return Json.map("ok", true, "oneTimeCode", Config.formatCode(value),
+                    "expiresAt", cfg.oneTimeCodeExpiresAt(), "expiresInSeconds", 300);
         });
 
         registerRoute("POST", "/api/code/regenerate", r -> {
