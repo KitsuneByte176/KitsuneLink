@@ -151,7 +151,7 @@ abstract final class Ltf2Client {
         direction: 's2c',
       );
       // Mobile always requests encryption, so the negotiated session is encrypted.
-      return Ltf2Session._(
+      final session = Ltf2Session._(
         socket: socket,
         reader: reader,
         peer: Ltf2PeerIdentity(
@@ -163,6 +163,21 @@ abstract final class Ltf2Client {
         sendKey: sendKey,
         receiveKey: receiveKey,
       );
+      // The desktop accepts this operation for both permanent and temporary
+      // codes. For a one-time code it atomically consumes the code and returns
+      // the long-lived credential, which is saved only in OS secure storage.
+      final confirmation = await session.request({'op': 'pairing.confirm'});
+      if (confirmation['ok'] != true) {
+        await session.close();
+        throw Ltf2AuthenticationException(
+          confirmation['error']?.toString() ?? 'Desktop pairing confirmation failed.',
+        );
+      }
+      final permanentCode = confirmation['permanentCode'];
+      if (permanentCode is String && permanentCode.isNotEmpty) {
+        await identityStore.savePeerCode(serverHello.id, permanentCode);
+      }
+      return session;
     } catch (_) {
       socket.destroy();
       rethrow;
