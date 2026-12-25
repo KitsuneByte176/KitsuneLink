@@ -1434,6 +1434,7 @@ final class DesktopTabs {
         private final ColorPicker accent = new ColorPicker(javafx.scene.paint.Color.web("#168F83"));
         private final TextField speed = new TextField();
         private final ComboBox<Integer> parallel = new ComboBox<>();
+        private final ComboBox<String> receiveOrganization = new ComboBox<>();
         private final Label info = muted("");
         private Map<String, Object> state;
         private boolean loaded;
@@ -1461,9 +1462,13 @@ final class DesktopTabs {
             parallel.getItems().addAll(1, 2, 3, 4, 5, 6, 7, 8); parallel.setValue(2);
             form.addRow(5, new Label("Speed limit (MB/s)"), new HBox(10, speed, muted("What this PC sends and downloads. 0 = no limit.")));
             form.addRow(6, new Label("Sends at the same time"), new HBox(10, parallel, muted("Extra transfers wait in the queue.")));
-            form.addRow(7, new Label("Appearance"), appearance);
-            form.addRow(8, new Label("Accent colour"), muted("Choose any colour. It updates highlights, buttons, focus rings and progress indicators, and is saved on this PC."));
-            form.addRow(9, new Label("Background operation"), keepRunning);
+            receiveOrganization.getItems().addAll("By sender", "By file type", "One folder");
+            receiveOrganization.setValue("By sender");
+            form.addRow(7, new Label("Organize received files"), new VBox(4, receiveOrganization,
+                    muted("By sender keeps the existing layout. By file type sorts into Images, Videos, Audio, Documents, Archives and Other.")));
+            form.addRow(8, new Label("Appearance"), appearance);
+            form.addRow(9, new Label("Accent colour"), muted("Choose any colour. It updates highlights, buttons, focus rings and progress indicators, and is saved on this PC."));
+            form.addRow(10, new Label("Background operation"), keepRunning);
             keepRunning.setSelected(win.keepRunningInBackground());
             keepRunning.selectedProperty().addListener((o, a, b) -> win.setKeepRunningInBackground(b));
             CheckBox rightClick = new CheckBox("Show \"Send with KitsuneLink\" in the file manager's right-click menu");
@@ -1475,7 +1480,7 @@ final class DesktopTabs {
                 rightClick.setDisable(true);
                 rightClick.setTooltip(new Tooltip("Available in the installed app (not when running from source)"));
             }
-            form.addRow(10, new Label("Right-click menu"), rightClick);
+            form.addRow(11, new Label("Right-click menu"), rightClick);
             Button quit = button("Quit KitsuneLink completely", win::quitCompletely);
             VBox note = new VBox(5, sectionTitle("Security"), muted("Encryption protects files while they travel across Wi-Fi. A transfer is encrypted if either device has encryption enabled. Turning it off may be slightly faster, but files are readable to anyone who can observe the network."));
             HBox actions = buttonRow(button("Save settings", this::save), button("Undo changes", this::reload));
@@ -1494,6 +1499,9 @@ final class DesktopTabs {
             encryption.setSelected(UiSupport.bool(me, "encryption")); notifications.setSelected(UiSupport.bool(me, "notifications", true));
             long kb = UiSupport.num(me, "speedLimitKB"); speed.setText(kb <= 0 ? "0" : String.format(Locale.ROOT, "%.2f", kb / 1024.0).replaceAll("\\.?0+$", ""));
             long mc = UiSupport.num(me, "maxConcurrent"); parallel.setValue((int) (mc < 1 ? 2 : mc));
+            receiveOrganization.setValue(switch (UiSupport.str(me, "receiveOrganization", "sender")) {
+                case "type" -> "By file type"; case "flat" -> "One folder"; default -> "By sender";
+            });
             try { accent.setValue(javafx.scene.paint.Color.web(win.savedAccent())); } catch (IllegalArgumentException ignored) { accent.setValue(javafx.scene.paint.Color.web("#168F83")); }
             theme.setValue(switch (win.themeChoice()) { case "dark" -> "Dark"; case "black" -> "Black"; case "light" -> "Light"; default -> "System"; });
             loaded = true;
@@ -1512,7 +1520,10 @@ final class DesktopTabs {
             double mbps;
             try { mbps = speed.getText().isBlank() ? 0 : Double.parseDouble(speed.getText().trim().replace(',', '.')); if (mbps < 0) throw new NumberFormatException(); }
             catch (NumberFormatException nfe) { UiSupport.warn(win.stage(), "Settings", "Speed limit must be a number like 5 or 0.5 (0 = unlimited)."); return; }
-            Map<String, Object> data = body("speedLimitKB", Math.round(mbps * 1024), "maxConcurrent", parallel.getValue() == null ? 2 : parallel.getValue(), "name", name.getText(), "downloadDir", folder.getText(), "encryption", encryption.isSelected(),
+            String organization = switch (receiveOrganization.getValue() == null ? "By sender" : receiveOrganization.getValue()) {
+                case "By file type" -> "type"; case "One folder" -> "flat"; default -> "sender";
+            };
+            Map<String, Object> data = body("speedLimitKB", Math.round(mbps * 1024), "maxConcurrent", parallel.getValue() == null ? 2 : parallel.getValue(), "receiveOrganization", organization, "name", name.getText(), "downloadDir", folder.getText(), "encryption", encryption.isSelected(),
                     "notifications", notifications.isSelected());
             win.async(() -> win.client.post("/api/settings", data), result -> { win.setStatus("Settings saved"); win.pollNow(); },
                     ex -> UiSupport.warn(win.stage(), "Settings", MainWindow.shortError(ex)));
