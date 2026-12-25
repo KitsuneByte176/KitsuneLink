@@ -68,6 +68,23 @@ public final class PhoneFeatureRegression {
                 Resp resumed = post("/up/init?name=" + enc("resumable.bin") + "&size=10&resume=" + uploadId, cookie, "1", new byte[0]);
                 check(resumed.code == 200 && resumed.body.contains("\"offset\":4"), "reselect resumes from saved offset");
                 check(get("/up/status?id=" + uploadId, cookie, null).body.contains("\"offset\":4"), "resume status reports durable offset");
+                check(Files.exists(phoneDir.resolve(".phone-resume.json")), "resume metadata is persisted beside the partial upload");
+
+                // Restart the engine and phone server: the same upload ID must recover from disk.
+                engine.stop();
+                phone = new PhoneFeature((who, t) -> texts.add(who + ":" + t));
+                engine = new Engine(cfg, 0, 0, 0, Map.of("phone-port", "0"));
+                engine.start(List.of(phone));
+                Engine.Req restartedReq = new Engine.Req(); restartedReq.method = "POST";
+                @SuppressWarnings("unchecked") Map<String, Object> restarted = (Map<String, Object>) engine.routes.get("POST /api/phone/start").handle(restartedReq);
+                String restartedToken = (String) restarted.get("token");
+                port = phone.port();
+                Resp rePaired = get("/?k=" + restartedToken, null, null);
+                check(rePaired.code == 302, "phone can pair again after engine restart");
+                cookie = rePaired.headers.get("Set-Cookie").split(";")[0];
+                Resp afterRestart = post("/up/init?name=" + enc("resumable.bin") + "&size=10&resume=" + uploadId, cookie, "1", new byte[0]);
+                check(afterRestart.code == 200 && afterRestart.body.contains("\"offset\":4"), "partial phone upload survives engine restart");
+
                 check(post("/up/chunk?id=" + uploadId + "&offset=0", cookie, "1", "wrong".getBytes(StandardCharsets.UTF_8)).code == 409, "stale offset is rejected");
                 Resp lastChunk = post("/up/chunk?id=" + uploadId + "&offset=4", cookie, "1", "567890".getBytes(StandardCharsets.UTF_8));
                 check(lastChunk.code == 200 && lastChunk.body.contains("\"offset\":10"), "remaining bytes accepted");
