@@ -36,8 +36,8 @@ class _MobileHomePageState extends State<MobileHomePage> {
   @override
   void initState() {
     super.initState();
-    _loadIdentity();
-    _startDiscovery();
+    unawaited(_loadIdentity());
+    unawaited(_startDiscovery());
   }
 
   Future<void> _loadIdentity() async {
@@ -68,8 +68,8 @@ class _MobileHomePageState extends State<MobileHomePage> {
 
   @override
   void dispose() {
-    _subscription?.cancel();
-    _discovery.dispose();
+    unawaited(_subscription?.cancel());
+    unawaited(_discovery.dispose());
     _identity?.signingSeed.fillRange(0, _identity!.signingSeed.length, 0);
     super.dispose();
   }
