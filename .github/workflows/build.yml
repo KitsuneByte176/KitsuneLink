@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -138,7 +138,7 @@ jobs:
           if not files:
               raise SystemExit("No installer files were produced")
           (root / "SHA256SUMS.txt").write_text(
-              "".join(f"{sha256(p.read_bytes()).hexdigest()}  {p.name}\\n" for p in files),
+              "".join(f"{sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files),
               encoding="utf-8",
           )
           PY
