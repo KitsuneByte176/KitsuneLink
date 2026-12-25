@@ -385,9 +385,10 @@ public final class Config {
         if (active == null || expected == null || peerId == null || peerId.isBlank()
                 || !MessageDigest.isEqual(active.getBytes(StandardCharsets.US_ASCII), expected.getBytes(StandardCharsets.US_ASCII))) return false;
         String reserved = oneTimeCodeReservedBy();
-        if (reserved != null && !reserved.equals(peerId)) return false;
+        if (reserved != null) return reserved.equals(peerId);
         d.put("oneTimeCodeReservedBy", peerId);
         save();
+        securityEvent("one_time_pairing_code_reserved", peerId, "Reserved a temporary pairing code for this device identity");
         return true;
     }
     public synchronized boolean consumeOneTimeCode(String expected, String peerId) {
