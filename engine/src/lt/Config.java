@@ -118,6 +118,10 @@ public final class Config {
             d.put("receiveOrganization", "sender");
             changed = true;
         }
+        if (!(d.get("bandwidthScheduleEnabled") instanceof Boolean)) { d.put("bandwidthScheduleEnabled", false); changed = true; }
+        if (!(d.get("bandwidthScheduleStart") instanceof String)) { d.put("bandwidthScheduleStart", "22:00"); changed = true; }
+        if (!(d.get("bandwidthScheduleEnd") instanceof String)) { d.put("bandwidthScheduleEnd", "07:00"); changed = true; }
+        if (!(d.get("bandwidthScheduleLimitKB") instanceof Number)) { d.put("bandwidthScheduleLimitKB", 512L); changed = true; }
         if (!(d.get("shares") instanceof List)) { d.put("shares", new ArrayList<>()); changed = true; }
         if (!(d.get("peers") instanceof Map)) { d.put("peers", new LinkedHashMap<String, Object>()); changed = true; }
         if (!(d.get("blockedPeers") instanceof List)) { d.put("blockedPeers", new ArrayList<String>()); changed = true; }
@@ -353,6 +357,30 @@ public final class Config {
     /** Speed limit in KB/s for what this PC sends and downloads; 0 = unlimited. */
     public synchronized long speedLimitKB() { return ((Number) d.get("speedLimitKB")).longValue(); }
     public synchronized void setSpeedLimitKB(long kb) { d.put("speedLimitKB", Math.max(0, Math.min(kb, 10_000_000L))); save(); }
+    public synchronized boolean bandwidthScheduleEnabled() { return Boolean.TRUE.equals(d.get("bandwidthScheduleEnabled")); }
+    public synchronized String bandwidthScheduleStart() { return String.valueOf(d.getOrDefault("bandwidthScheduleStart", "22:00")); }
+    public synchronized String bandwidthScheduleEnd() { return String.valueOf(d.getOrDefault("bandwidthScheduleEnd", "07:00")); }
+    public synchronized long bandwidthScheduleLimitKB() { return Math.max(1L, Math.min(10_000_000L, ((Number) d.getOrDefault("bandwidthScheduleLimitKB", 512L)).longValue())); }
+    public synchronized void setBandwidthSchedule(boolean enabled, String start, String end, long limitKB) {
+        java.time.LocalTime a = java.time.LocalTime.parse(start), b = java.time.LocalTime.parse(end);
+        if (a.equals(b)) throw new IllegalArgumentException("Schedule start and end must be different");
+        if (limitKB < 1 || limitKB > 10_000_000L) throw new IllegalArgumentException("Scheduled speed limit must be between 1 and 10000000 KB/s");
+        d.put("bandwidthScheduleEnabled", enabled); d.put("bandwidthScheduleStart", a.toString());
+        d.put("bandwidthScheduleEnd", b.toString()); d.put("bandwidthScheduleLimitKB", limitKB); save();
+    }
+    static boolean isWithinDailyWindow(java.time.LocalTime now, java.time.LocalTime start, java.time.LocalTime end) {
+        if (start.equals(end)) return false;
+        return start.isBefore(end) ? !now.isBefore(start) && now.isBefore(end)
+                : !now.isBefore(start) || now.isBefore(end);
+    }
+    public synchronized long effectiveSpeedLimitKB() {
+        if (bandwidthScheduleEnabled()) {
+            java.time.LocalTime now = java.time.LocalTime.now();
+            if (isWithinDailyWindow(now, java.time.LocalTime.parse(bandwidthScheduleStart()), java.time.LocalTime.parse(bandwidthScheduleEnd())))
+                return bandwidthScheduleLimitKB();
+        }
+        return speedLimitKB();
+    }
     /** How many sends run at the same time (1-8); the rest wait in the queue. */
     public synchronized int maxConcurrent() { return (int) Math.max(1, Math.min(8, ((Number) d.get("maxConcurrent")).longValue())); }
     public synchronized void setMaxConcurrent(int n) { d.put("maxConcurrent", (long) Math.max(1, Math.min(8, n))); save(); }
