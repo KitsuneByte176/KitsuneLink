@@ -53,6 +53,13 @@ jobs:
       - name: Build debug APK
         working-directory: mobile
         run: flutter build apk --debug
+      - name: Upload Android debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitsuneLink-Android-debug
+          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
 
   ios-simulator-build:
     name: iOS simulator build (unsigned)
@@ -76,3 +83,10 @@ jobs:
       - name: Build unsigned iOS simulator app
         working-directory: mobile
         run: flutter build ios --simulator --no-codesign
+      - name: Upload iOS simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitsuneLink-iOS-simulator-unsigned
+          path: mobile/build/ios/iphonesimulator/Runner.app
+          if-no-files-found: error
+          retention-days: 14
