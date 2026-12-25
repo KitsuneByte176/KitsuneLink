@@ -268,6 +268,9 @@ public final class Engine {
             closeQuietly(s);
             p.failed = true;
             throw new ApiError(502, "Can't reach " + p.name + " (" + e.getMessage() + ")");
+        } catch (RuntimeException e) {
+            closeQuietly(s);
+            throw new IOException("Could not finalize secure device pairing", e);
         }
     }
 
