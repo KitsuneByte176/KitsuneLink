@@ -394,6 +394,10 @@ public final class SecureChannel implements Closeable {
         }
     }
 
+    public static void forgetCode(String code) {
+        if (code != null) CODE_KEYS.remove(lt.Config.normalizeCode(code));
+    }
+
     public boolean authenticatedWithOneTimeCode() { return authenticatedWithOneTimeCode; }
 
     public void setReadTimeout(int ms) throws IOException { sock.setSoTimeout(ms); }
