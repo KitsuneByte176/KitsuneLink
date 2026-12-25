@@ -1577,7 +1577,7 @@ final class DesktopTabs {
             bandwidthSchedule.setSelected(UiSupport.bool(me, "bandwidthScheduleEnabled"));
             scheduleStart.setText(UiSupport.str(me, "bandwidthScheduleStart", "22:00"));
             scheduleEnd.setText(UiSupport.str(me, "bandwidthScheduleEnd", "07:00"));
-            long scheduledKB = UiSupport.num(me, "bandwidthScheduleLimitKB", 512);
+            long scheduledKB = UiSupport.num(me, "bandwidthScheduleLimitKB");
             scheduleSpeed.setText(String.format(Locale.ROOT, "%.2f", scheduledKB / 1024.0).replaceAll("\\.?0+$", ""));
             try { accent.setValue(javafx.scene.paint.Color.web(win.savedAccent())); } catch (IllegalArgumentException ignored) { accent.setValue(javafx.scene.paint.Color.web("#168F83")); }
             theme.setValue(switch (win.themeChoice()) { case "dark" -> "Dark"; case "black" -> "Black"; case "light" -> "Light"; default -> "System"; });
