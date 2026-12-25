@@ -1,0 +1,31 @@
+# KitsuneLink Mobile (Flutter)
+
+This is the native Android/iOS application workspace. It is a first-party Flutter client, not a WebView wrapper.
+
+## Current status
+
+M0 foundation only:
+- Flutter application shell.
+- Source-verified LTF2 constants and regression tests.
+- No network discovery, pairing, identity storage, encryption, or file transfer is enabled yet.
+
+Do not use this scaffold to connect to untrusted devices. The UI deliberately does not expose a connect action until protocol interoperability is implemented and tested.
+
+## Development
+
+Install Flutter stable, then from this directory run:
+
+```sh
+flutter pub get
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze
+flutter test
+```
+
+Android builds require the Android SDK. iOS builds require macOS, Xcode, and Apple signing setup for device distribution.
+
+## Security implementation gates
+
+The mobile client must match `engine/src/lt/net/SecureChannel.java` byte-for-byte at the protocol boundary. It must implement PBKDF2-HMAC-SHA256 pairing proof, X25519, Ed25519 transcript signatures, direction-separated AES-256-GCM framing and counters, peer-key pinning, one-time-code semantics, permissions, revocation, and resume. Never substitute an unauthenticated transport or store private identity material in preferences.
+
+The constants in `lib/protocol/ltf2.dart` are copied from the current engine source and covered by tests. They are not a complete protocol implementation.
