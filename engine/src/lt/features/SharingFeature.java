@@ -64,6 +64,8 @@ public final class SharingFeature implements Feature {
             l.add(Json.map("name", s.get("name"), "path", p.toString(),
                     "kind", Files.isDirectory(p) ? "folder" : "file", "exists", Files.exists(p),
                     "allowedPeers", s.getOrDefault("allowedPeers", List.of()),
+                    "expiresAt", s.getOrDefault("expiresAt", 0L),
+                    "expired", e.cfg.shareExpired(Json.str(s, "name", "")),
                     "peerAllowlistRestricted", Boolean.TRUE.equals(s.get("peerAllowlistRestricted"))));
         }
         return l;
@@ -76,7 +78,15 @@ public final class SharingFeature implements Feature {
         if (!Files.exists(p)) throw new Engine.ApiError(400, "Not found: " + p);
         String name = Json.str(r.body, "name", "");
         if (name.isBlank()) name = p.getFileName() == null ? p.toString().replaceAll("[:\\\\/]", "") : p.getFileName().toString();
-        return Json.map("ok", true, "name", e.cfg.addShare(name, p));
+        long duration = Json.num(r.body, "expiresInSeconds", 0L);
+        if (duration < 0 || duration > 30L * 24 * 60 * 60)
+            throw new Engine.ApiError(400, "Share duration must be between 0 and 30 days");
+        long expiresAt = duration == 0 ? 0L : System.currentTimeMillis() + duration * 1000L;
+        try {
+            String added = e.cfg.addShare(name, p, expiresAt);
+            e.cfg.securityEvent("share_created", "", "Created shared item " + added + (expiresAt == 0 ? " without expiry" : " with expiry"));
+            return Json.map("ok", true, "name", added, "expiresAt", expiresAt);
+        } catch (IllegalArgumentException ex) { throw new Engine.ApiError(400, ex.getMessage()); }
     }
 
     private Object apiPermissions(Engine.Req r) {
@@ -101,6 +111,7 @@ public final class SharingFeature implements Feature {
         for (Map<String, Object> s : e.cfg.shares()) {
             if (name.equals(Json.str(s, "name", ""))) {
                 Path p = Paths.get(Json.str(s, "path", ""));
+                if (e.cfg.shareExpired(name)) throw new IOException("This share has expired");
                 if (!Files.exists(p)) throw new IOException("This shared item is no longer available");
                 return p.toRealPath();
             }
