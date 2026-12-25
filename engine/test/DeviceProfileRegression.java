@@ -59,7 +59,8 @@ public final class DeviceProfileRegression {
                     || !cfg.peerPermission(peerId, "allowClipboard") || !cfg.peerPermission(peerId, "allowSyncDelete") || cfg.peerAutoAccept(peerId))
                 throw new AssertionError("permission changes did not apply or disable auto-accept");
             cfg.updatePeerPermissions(peerId, true, true, true, false);
-            cfg.updatePeerProfile(peerId, "Workstation", "Work", true, true, "🦊");
+            cfg.updatePeerProfile(peerId, "Workstation", "Work", true, true);
+            if (!"🦊".equals(cfg.peerProfile(peerId).get("icon"))) throw new AssertionError("legacy profile update erased custom icon");
 
             Config reloaded = new Config(home);
             Map<String, Object> profile = reloaded.peerProfile(peerId);
