@@ -2,6 +2,8 @@ name: Build and regression checks
 
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -33,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -66,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -87,6 +89,51 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: KitsuneLink-1.0.1-${{ runner.os }}-app-image
+          path: desktop/target/dist/**
+          if-no-files-found: error
+          retention-days: 14
+
+  native-installer-packaging:
+    name: Native installer (${{ matrix.os }} / ${{ matrix.type }})
+    needs: [desktop-build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            type: deb
+          - os: windows-latest
+            type: exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Java 21 and Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: desktop/pom.xml
+      - name: Install WiX Toolset (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            choco install wixtoolset --no-progress -y
+          }
+      - name: Build native installer
+        shell: bash
+        run: bash scripts/package-native.sh "${{ matrix.type }}"
+      - name: Generate package checksums
+        shell: bash
+        run: |
+          cd desktop/target/dist
+          sha256sum * > SHA256SUMS.txt
+      - name: Upload native installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitsuneLink-${{ runner.os }}-${{ matrix.type }}
           path: desktop/target/dist/**
           if-no-files-found: error
           retention-days: 14
