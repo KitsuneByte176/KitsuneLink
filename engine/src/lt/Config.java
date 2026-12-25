@@ -654,7 +654,7 @@ public final class Config {
     }
 
     public synchronized void updatePeerProfile(String id, String alias, String group, boolean favorite, boolean autoAccept) {
-        updatePeerProfile(id, alias, group, favorite, autoAccept, "");
+        updatePeerProfile(id, alias, group, favorite, autoAccept, null);
     }
 
     public synchronized void updatePeerProfile(String id, String alias, String group, boolean favorite, boolean autoAccept, String icon) {
