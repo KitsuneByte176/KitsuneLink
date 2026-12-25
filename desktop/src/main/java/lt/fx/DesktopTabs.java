@@ -1691,6 +1691,8 @@ final class DesktopTabs {
         }
         void onState(Map<String, Object> state) {
             this.state = state;
+            if (Preferences.userNodeForPackage(MainWindow.class).getBoolean("foxThemeUnlocked", false)
+                    && !theme.getItems().contains("Fox")) theme.getItems().add("Fox");
             Map<String, Object> update = (Map<String, Object>) state.getOrDefault("update", Map.of());
             String updateStatus = UiSupport.str(update, "status", "checking");
             if (updateStatus.equals("checking")) updateInfo.setText("Checking GitHub Releases for a newer stable version…");
