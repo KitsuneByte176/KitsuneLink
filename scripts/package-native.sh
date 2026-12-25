@@ -56,7 +56,7 @@ ARGS=(
   --icon "$ICON"
   --input "$INPUT"
   --module-path "$INPUT/lib"
-  --add-modules javafx.controls,javafx.media,java.net.http,jdk.httpserver,java.prefs,java.desktop,java.logging,jdk.unsupported,jdk.management
+  --add-modules javafx.controls,javafx.media,java.net.http,jdk.httpserver,java.prefs,java.desktop,java.logging,jdk.unsupported,jdk.management,jdk.crypto.ec
   --jlink-options "--strip-debug --no-man-pages --no-header-files"
   --java-options "-Xms32m"
   --java-options "-Xmx384m"
