@@ -28,11 +28,16 @@ Incoming files are verified before finalisation. If a destination file appears a
 
 ## Requirements
 
-- Java 17 or newer
-- Apache Maven 3.9 or newer (downloads JavaFX dependencies automatically on the first build)
-- A graphical desktop session
+- Windows 10/11 x64, a supported Debian-family Linux x64 desktop, or supported macOS.
+- Java 17 or newer when running from source; native installers bundle their runtime.
+- A graphical desktop session.
+- **Recommended:** 4 GB RAM and a dual-core CPU.
+- **Low-resource target:** 2 GB RAM and older dual-core CPUs. The app automatically reduces worker threads, UI polling and decorative animation on detected low-memory / low-core systems. The packaged desktop JVM is capped at 384 MB; its separate engine process uses a smaller adaptive heap.
+- **1 GB RAM:** best-effort target only. The app is tuned to reduce memory use, but the operating system, JavaFX graphics stack and other running programs may leave too little memory. Large transfers and media preview can need more memory. This is not a guaranteed minimum specification.
 
 JavaFX 21 is used so the application remains compatible with Java 17. No Python or PySide6 installation is required.
+
+**Windows 7 is not supported by the current installer.** The current desktop requires Java 17 and JavaFX 21; the existing source also uses Java 17 language/runtime APIs. Windows 7 needs a separate legacy port and dedicated runtime/JavaFX build, plus security and interoperability testing. Do not try to install the standard Windows EXE on Windows 7 or assume compatibility.
 
 ## Download and install
 
