@@ -922,6 +922,7 @@ final class DesktopTabs {
                     }, 90),
                     mapColumn("Size", t -> UiSupport.num(t, "total") > 0 ? UiSupport.size(UiSupport.num(t, "done")) + " / " + UiSupport.size(UiSupport.num(t, "total")) : "", 130),
                     mapColumn("Speed", t -> UiSupport.str(t, "status").equals("done") ? "avg " + UiSupport.speed(UiSupport.decimal(t, "avgSpeed")) : UiSupport.speed(UiSupport.decimal(t, "speed")), 100),
+                    mapColumn("Duplicates", t -> UiSupport.num(t, "duplicates") > 0 ? UiSupport.num(t, "duplicates") + " already present" : "", 125),
                     mapColumn("Status", DesktopTabs::statusText, 220));
             table.setPlaceholder(muted("Transfers will appear here when you send or receive files."));
             VBox.setVgrow(table, Priority.ALWAYS);
