@@ -381,6 +381,15 @@ public final class Config {
         return out;
     }
 
+    public synchronized boolean shareExpired(String name) {
+        for (Map<String, Object> share : shares()) {
+            if (!name.equals(String.valueOf(share.get("name")))) continue;
+            long expiry = share.get("expiresAt") instanceof Number n ? n.longValue() : 0L;
+            return expiry > 0 && System.currentTimeMillis() >= expiry;
+        }
+        return false;
+    }
+
     @SuppressWarnings("unchecked")
     public synchronized String addShare(String name, Path path) {
         return addShare(name, path, 0L);
