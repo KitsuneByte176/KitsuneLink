@@ -169,7 +169,7 @@ jobs:
   publish-draft-release:
     name: Assemble draft desktop release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [native-installer-packaging]
+    needs: [engine-regressions, desktop-build, source-preflight, app-image-packaging, native-installer-packaging]
     runs-on: ubuntu-latest
     permissions:
       contents: write
