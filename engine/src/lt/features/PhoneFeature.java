@@ -343,6 +343,9 @@ public final class PhoneFeature implements Feature {
                 json(ex, 200, Json.map("ok", true, "uploadId", existing.id, "offset", existing.received, "chunkSize", UPLOAD_CHUNK));
                 return;
             }
+            if (resumableUploads.size() >= 32) {
+                json(ex, 503, Json.map("ok", false, "error", "Too many paused phone uploads; finish or retry one first")); return;
+            }
             String id = randomHex(24);
             Path part = dir.resolve(".phone-resume-" + id + ".part");
             Files.createFile(part);
