@@ -397,10 +397,17 @@ public final class Engine {
 
     private void registerCore() {
         registerOp("pairing.confirm", (session, req) -> {
-            if (session.ch.authenticatedWithOneTimeCode())
+            if (session.ch.authenticatedWithOneTimeCode()) {
+                String temporary = cfg.oneTimeCode();
+                if (!cfg.consumeOneTimeCode(temporary, session.ch.peerId)) {
+                    session.ch.sendJson(Json.map("ok", false, "error", "The one-time pairing code expired or was already consumed."));
+                    return;
+                }
+                SecureChannel.forgetCode(temporary);
                 session.ch.sendJson(Json.map("ok", true, "permanentCode", cfg.code()));
-            else
+            } else {
                 session.ch.sendJson(Json.map("ok", true));
+            }
         });
         registerOp("diag.ping", (session, req) -> {
             String nonce = Json.str(req, "nonce", "");
