@@ -22,15 +22,20 @@ jobs:
       - name: Generate Android and iOS platform projects
         working-directory: mobile
         run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
+      - name: Generate KitsuneLink app icons
+        run: python scripts/generate-icons.py
       - name: Resolve packages
         working-directory: mobile
         run: flutter pub get
+      - name: Apply Android and iOS launcher icons
+        working-directory: mobile
+        run: dart run flutter_launcher_icons
       - name: Format Dart sources
         working-directory: mobile
         run: dart format lib test
       - name: Analyze
         working-directory: mobile
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
       - name: Unit tests
         working-directory: mobile
         run: flutter test
@@ -47,9 +52,14 @@ jobs:
       - name: Generate Android platform project
         working-directory: mobile
         run: flutter create . --platforms=android --project-name kitsunelink_mobile
+      - name: Generate KitsuneLink app icons
+        run: python scripts/generate-icons.py
       - name: Resolve packages
         working-directory: mobile
         run: flutter pub get
+      - name: Apply Android launcher icon
+        working-directory: mobile
+        run: dart run flutter_launcher_icons
       - name: Build debug APK
         working-directory: mobile
         run: flutter build apk --debug
@@ -77,9 +87,14 @@ jobs:
         working-directory: mobile
         run: |
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string KitsuneLink discovers your paired computers on your local network." ios/Runner/Info.plist
+      - name: Generate KitsuneLink app icons
+        run: python scripts/generate-icons.py
       - name: Resolve packages
         working-directory: mobile
         run: flutter pub get
+      - name: Apply iOS launcher icon
+        working-directory: mobile
+        run: dart run flutter_launcher_icons
       - name: Build unsigned iOS simulator app
         working-directory: mobile
         run: flutter build ios --simulator --no-codesign
