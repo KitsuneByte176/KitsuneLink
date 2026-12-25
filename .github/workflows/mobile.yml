@@ -1,0 +1,74 @@
+name: Native mobile foundation
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  flutter-checks:
+    name: Flutter analyze and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android and iOS platform projects
+        working-directory: mobile
+        run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
+      - name: Resolve packages
+        working-directory: mobile
+        run: flutter pub get
+      - name: Check formatting
+        working-directory: mobile
+        run: dart format --output=none --set-exit-if-changed lib test
+      - name: Analyze
+        working-directory: mobile
+        run: flutter analyze
+      - name: Unit tests
+        working-directory: mobile
+        run: flutter test
+
+  android-debug-build:
+    name: Android debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android platform project
+        working-directory: mobile
+        run: flutter create . --platforms=android --project-name kitsunelink_mobile
+      - name: Resolve packages
+        working-directory: mobile
+        run: flutter pub get
+      - name: Build debug APK
+        working-directory: mobile
+        run: flutter build apk --debug
+
+  ios-simulator-build:
+    name: iOS simulator build (unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate iOS platform project
+        working-directory: mobile
+        run: flutter create . --platforms=ios --project-name kitsunelink_mobile
+      - name: Resolve packages
+        working-directory: mobile
+        run: flutter pub get
+      - name: Build unsigned iOS simulator app
+        working-directory: mobile
+        run: flutter build ios --simulator --no-codesign
