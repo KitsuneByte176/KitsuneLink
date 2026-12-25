@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:io';
@@ -227,6 +228,26 @@ class Ltf2Session {
   int _sendCounter = 0, _receiveCounter = 0;
   bool _closed = false;
   final _sendLock = _AsyncLock();
+
+  Future<void> sendJson(Map<String, Object?> message) =>
+      sendFrame(Ltf2.jsonFrameType, utf8.encode(jsonEncode(message)));
+
+  Future<Map<String, dynamic>> receiveJson() async {
+    final frame = await receiveFrame();
+    if (frame.type != Ltf2.jsonFrameType) {
+      throw const FormatException('Expected an LTF2 JSON frame');
+    }
+    final decoded = jsonDecode(utf8.decode(frame.body));
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid LTF2 JSON response');
+    }
+    return decoded;
+  }
+
+  Future<Map<String, dynamic>> request(Map<String, Object?> message) async {
+    await sendJson(message);
+    return receiveJson();
+  }
 
   Future<void> sendFrame(int type, List<int> body) async {
     if (_closed) throw StateError('LTF2 session is closed');
