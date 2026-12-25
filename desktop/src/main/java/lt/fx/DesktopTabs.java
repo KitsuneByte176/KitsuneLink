@@ -1519,10 +1519,18 @@ final class DesktopTabs {
                     new HBox(8, muted("Limit (MB/s)"), scheduleSpeed),
                     muted("Repeats daily, including overnight windows. Outside this window the normal speed limit applies.")));
             form.addRow(12, new Label("Right-click menu"), rightClick);
+            Button wake = button("Wake a device on the network…", () -> {
+                String mac = UiSupport.input(win.stage(), "Wake-on-LAN", "Enter the sleeping device's wired or Wi-Fi MAC address:", "");
+                if (mac == null || mac.isBlank()) return;
+                String broadcast = UiSupport.input(win.stage(), "Wake-on-LAN", "Broadcast address (usually 255.255.255.255):", "255.255.255.255");
+                if (broadcast == null || broadcast.isBlank()) return;
+                win.async(() -> win.client.post("/api/network/wake", body("mac", mac.trim(), "broadcast", broadcast.trim())),
+                        result -> win.setStatus("Wake-on-LAN packet sent"), ex -> UiSupport.warn(win.stage(), "Wake-on-LAN", MainWindow.shortError(ex)));
+            });
             Button quit = button("Quit KitsuneLink completely", win::quitCompletely);
             VBox note = new VBox(5, sectionTitle("Security"), muted("Encryption protects files while they travel across Wi-Fi. A transfer is encrypted if either device has encryption enabled. Turning it off may be slightly faster, but files are readable to anyone who can observe the network."));
             HBox actions = buttonRow(button("Save settings", this::save), button("Undo changes", this::reload));
-            getChildren().addAll(sectionTitle("Preferences"), form, note, actions, quit, new Separator(), info);
+            getChildren().addAll(sectionTitle("Preferences"), form, note, actions, wake, quit, new Separator(), info);
         }
         void onState(Map<String, Object> state) {
             this.state = state;
