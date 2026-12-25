@@ -359,7 +359,8 @@ public final class Config {
     public synchronized void setDeviceName(String n) { d.put("deviceName", cleanName(n, deviceName())); save(); }
     public synchronized String code() { return (String) d.get("code"); }
     public synchronized String generateOneTimeCode() {
-        String value = newCode();
+        String value;
+        do { value = newCode(); } while (value.equals(code()));
         d.put("oneTimeCode", value);
         d.put("oneTimeCodeExpiresAt", System.currentTimeMillis() + 5 * 60_000L);
         save();
