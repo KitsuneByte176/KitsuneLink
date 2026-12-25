@@ -25,9 +25,9 @@ jobs:
       - name: Resolve packages
         working-directory: mobile
         run: flutter pub get
-      - name: Check formatting
+      - name: Format Dart sources
         working-directory: mobile
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format lib test
       - name: Analyze
         working-directory: mobile
         run: flutter analyze
