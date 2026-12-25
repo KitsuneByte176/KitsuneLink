@@ -581,7 +581,7 @@ final class DesktopTabs {
             table.getStyleClass().add("data-table");
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
             table.getColumns().addAll(
-                    mapColumn("Device", p -> (UiSupport.bool(p, "favorite") ? "★ " : "") + UiSupport.str(p, "displayName", UiSupport.str(p, "name")), 200),
+                    mapColumn("Device", p -> UiSupport.str(p, "icon", "💻") + "  " + (UiSupport.bool(p, "favorite") ? "★ " : "") + UiSupport.str(p, "displayName", UiSupport.str(p, "name")), 200),
                     mapColumn("Platform", p -> UiSupport.str(p, "platform", "Unknown"), 95),
                     mapColumn("Address", p -> UiSupport.str(p, "host") + ":" + UiSupport.num(p, "port"), 160),
                     mapColumn("Status", p -> UiSupport.bool(p, "blocked") ? "Revoked" : UiSupport.bool(p, "online") ? "● Online" : "○ Offline", 110),
@@ -799,6 +799,8 @@ final class DesktopTabs {
             alias.setPromptText("Optional display name");
             TextField group = new TextField(UiSupport.str(peer, "group"));
             group.setPromptText("For example: Home, Work, Phone");
+            ChoiceBox<String> deviceIcon = new ChoiceBox<>(FXCollections.observableArrayList("💻", "🖥️", "📱", "💼", "🏠", "🦊", "🎮", "📦", "✨"));
+            deviceIcon.setValue(UiSupport.str(peer, "icon", "💻"));
             CheckBox favorite = new CheckBox("Add to favourites");
             favorite.setSelected(UiSupport.bool(peer, "favorite"));
             CheckBox allowReceive = new CheckBox("Allow this device to send files to me");
@@ -842,7 +844,7 @@ final class DesktopTabs {
                         result -> { win.setStatus("Device fingerprint independently verified"); win.pollNow(); dialog.close(); },
                         ex -> UiSupport.warn(win.stage(), "Fingerprint verification", MainWindow.shortError(ex)));
             });
-            VBox content = new VBox(10, new Label("Display name"), alias, new Label("Group"), group, favorite,
+            VBox content = new VBox(10, new Label("Display name"), alias, new Label("Group"), group, new Label("Device icon"), deviceIcon, favorite,
                     new Separator(), sectionTitle("Device identity"), fingerprintStatus, verifyFingerprint,
                     new Separator(), sectionTitle("Permissions"), allowReceive, allowBrowse, allowDownload, allowUpload,
                     allowClipboard, allowSyncDelete, autoAccept, hint);
@@ -851,7 +853,7 @@ final class DesktopTabs {
             dialog.showAndWait().filter(save::equals).ifPresent(choice -> {
                 String id = UiSupport.str(peer, "id");
                 win.async(() -> win.client.post("/api/peers/profile", body("id", id,
-                                "alias", alias.getText(), "group", group.getText(),
+                                "alias", alias.getText(), "group", group.getText(), "icon", deviceIcon.getValue(),
                                 "favorite", favorite.isSelected(), "autoAccept", autoAccept.isSelected(),
                                 "allowReceive", allowReceive.isSelected(), "allowBrowse", allowBrowse.isSelected(),
                                 "allowDownload", allowDownload.isSelected(), "allowUpload", allowUpload.isSelected(),
