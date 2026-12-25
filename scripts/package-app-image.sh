@@ -25,8 +25,11 @@ jpackage "${EXTRA[@]}" \
   --description "Secure local-network file transfer and folder synchronization" \
   --input "$INPUT" \
   --module-path "$INPUT/lib" \
-  --add-modules javafx.controls,javafx.media,java.net.http,jdk.httpserver,java.prefs,java.desktop,java.logging,jdk.unsupported \
+  --add-modules javafx.controls,javafx.media,java.net.http,jdk.httpserver,java.prefs,java.desktop,java.logging,jdk.unsupported,jdk.management \
   --jlink-options "--strip-debug --no-man-pages --no-header-files" \
+  --java-options "-Xms32m" \
+  --java-options "-Xmx384m" \
+  --java-options "-XX:ActiveProcessorCount=2" \
   --main-jar "kitsunelink-desktop-$VERSION.jar" \
   --main-class lt.fx.LanTransferApp \
   --dest "$ROOT/desktop/target/dist"
