@@ -562,7 +562,7 @@ public final class PhoneFeature implements Feature {
             <div class="card"><h2>Send a drawing</h2><p class="mut">Draw with your finger or mouse. Your sketch is sent as a PNG image.</p>
             <canvas id="draw" width="900" height="420"></canvas><div class="tools"><button id="clearDraw" type="button">Clear</button><button id="sendDraw" type="button">Send drawing</button></div><div id="drawMsg" class="mut"></div></div>
             <div class="card"><h2>Send a voice note</h2><p class="mut">Record a short voice note and send it to this PC as an audio file. Your browser will ask for microphone permission.</p>
-            <div class="tools"><button id="recordVoice" type="button">Start recording</button><button id="sendVoice" type="button" disabled>Stop & send</button></div><div id="voiceMsg" class="mut"></div></div>
+            <input id="voicePick" type="file" accept="audio/*" capture="user" hidden><button id="recordVoice" type="button">Record or choose an audio note…</button><div id="voiceMsg" class="mut"></div></div>
             <div class="card"><h2>Send text to the PC</h2><textarea id="txt" placeholder="Paste a link or a note"></textarea><button id="sendTxt">Send text</button><div id="txtMsg" class="mut"></div></div>
             <div class="card"><h2>Files from the PC</h2><div id="files" class="mut">Loading…</div></div>
             <script>
@@ -608,15 +608,8 @@ public final class PhoneFeature implements Feature {
             $('clearDraw').onclick=()=>{ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height)};
             async function uploadBlob(blob,name,msg){msg.textContent='Sending '+name+'…';try{const r=await fetch('/up?name='+encodeURIComponent(name),{method:'POST',headers:H,body:blob});if(!r.ok)throw new Error('Upload failed');msg.textContent='Sent — '+name;msg.className='mut ok'}catch(e){msg.textContent='Could not send. Check the connection and try again.';msg.className='mut bad'}}
             $('sendDraw').onclick=()=>canvas.toBlob(blob=>{if(blob)uploadBlob(blob,'drawing-'+Date.now()+'.png',$('drawMsg'))},'image/png');
-            let recorder=null,voiceParts=[],voiceType='audio/webm';
-            $('recordVoice').onclick=async()=>{if(!navigator.mediaDevices||!window.MediaRecorder){$('voiceMsg').textContent='Voice recording is not supported by this browser.';return}
-              try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});const mime=MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':MediaRecorder.isTypeSupported('audio/ogg')?'audio/ogg':'';
-                recorder=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);voiceType=recorder.mimeType||'audio/webm';voiceParts=[];
-                recorder.ondataavailable=e=>{if(e.data&&e.data.size)voiceParts.push(e.data)};
-                recorder.onstop=()=>{stream.getTracks().forEach(t=>t.stop());const ext=voiceType.includes('ogg')?'ogg':voiceType.includes('mp4')?'m4a':'webm';const blob=new Blob(voiceParts,{type:voiceType});uploadBlob(blob,'voice-note-'+Date.now()+'.'+ext,$('voiceMsg'));$('recordVoice').disabled=false;$('recordVoice').textContent='Start recording';$('sendVoice').disabled=true};
-                recorder.start();$('recordVoice').disabled=true;$('recordVoice').textContent='Recording…';$('sendVoice').disabled=false;$('voiceMsg').textContent='Recording. Press Stop & send when finished.';
-              }catch(e){$('voiceMsg').textContent='Microphone permission was denied or unavailable.'}};
-            $('sendVoice').onclick=()=>{if(recorder&&recorder.state==='recording')recorder.stop()};
+            $('recordVoice').onclick=()=>$('voicePick').click();
+            $('voicePick').onchange=()=>{const file=$('voicePick').files[0];if(file){const safe=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');uploadBlob(file,'voice-note-'+Date.now()+'-'+safe,$('voiceMsg'))}$('voicePick').value=''};
             $('sendTxt').onclick=async()=>{const v=$('txt').value;if(!v.trim())return;
               const r=await fetch('/text',{method:'POST',headers:H,body:v});$('txtMsg').textContent=r.ok?'Sent':'Could not send';if(r.ok)$('txt').value=''};
             load();setInterval(load,15000);
