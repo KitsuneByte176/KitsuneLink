@@ -12,6 +12,7 @@ class MobileIdentity {
 abstract interface class SecretStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
+  Future<void> delete(String key);
 }
 
 class PlatformSecretStore implements SecretStore {
@@ -22,13 +23,18 @@ class PlatformSecretStore implements SecretStore {
   Future<String?> read(String key) => _storage.read(key: key);
   @override
   Future<void> write(String key, String value) => _storage.write(key: key, value: value);
+  @override
+  Future<void> delete(String key) => _storage.delete(key: key);
 }
 
-/// Stores the stable device ID and Ed25519 seed in one versioned OS-keychain record.
+/// Stable device identity and peer pins stored in OS-backed secure storage.
 class SecureIdentityStore {
   SecureIdentityStore(this._store);
   final SecretStore _store;
   static const _recordKey = 'kitsunelink.identity.record.v1';
+  static const _ed25519SpkiPrefix = <int>[
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+  ];
 
   Future<MobileIdentity> loadOrCreate() async {
     final saved = await _store.read(_recordKey);
@@ -54,10 +60,61 @@ class SecureIdentityStore {
     final seed = List<int>.generate(32, (_) => random.nextInt(256));
     final id = idBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     await _store.write(_recordKey, jsonEncode({
-      'version': 1,
-      'deviceId': id,
-      'signingSeed': base64.encode(seed),
+      'version': 1, 'deviceId': id, 'signingSeed': base64.encode(seed),
     }));
     return MobileIdentity(deviceId: id, signingSeed: seed);
+  }
+
+  String _pinKey(String peerId) {
+    if (!RegExp(r'^[A-Za-z0-9._:-]{1,100}$').hasMatch(peerId)) {
+      throw ArgumentError.value(peerId, 'peerId', 'Invalid peer ID');
+    }
+    return 'kitsunelink.peer-pin.v1.$peerId';
+  }
+
+  Future<List<int>?> readPeerPin(String peerId) async {
+    final saved = await _store.read(_pinKey(peerId));
+    if (saved == null) return null;
+    try {
+      final key = base64.decode(saved);
+      if (key.length != 44 ||
+          !_startsWith(key, _ed25519SpkiPrefix)) {
+        throw const FormatException('Invalid Ed25519 public key');
+      }
+      return key;
+    } on FormatException {
+      throw StateError('Stored peer identity pin is invalid; refusing the connection.');
+    }
+  }
+
+  /// First pin is allowed only after explicit user confirmation in the UI.
+  /// Existing pins can never be silently replaced by a changed remote key.
+  Future<bool> pinPeerKeyAfterApproval(String peerId, List<int> encodedKey) async {
+    if (encodedKey.length != 44 || !_startsWith(encodedKey, _ed25519SpkiPrefix)) {
+      throw ArgumentError.value(encodedKey, 'encodedKey', 'Expected an Ed25519 X.509 public key');
+    }
+    final existing = await readPeerPin(peerId);
+    if (existing != null) return _constantTimeEquals(existing, encodedKey);
+    await _store.write(_pinKey(peerId), base64.encode(encodedKey));
+    return true;
+  }
+
+  Future<void> forgetPeer(String peerId) => _store.delete(_pinKey(peerId));
+
+  static bool _startsWith(List<int> bytes, List<int> prefix) {
+    if (bytes.length < prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (bytes[i] != prefix[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _constantTimeEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var difference = 0;
+    for (var i = 0; i < a.length; i++) {
+      difference |= a[i] ^ b[i];
+    }
+    return difference == 0;
   }
 }
