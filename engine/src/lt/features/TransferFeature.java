@@ -413,7 +413,7 @@ public final class TransferFeature implements Feature {
         for (Peers.Peer peer : e.peers.all()) {
             if (!e.peers.online(peer) || e.cfg.peerCode(peer.id) == null || e.cfg.peerBlocked(peer.id)) continue;
             Transfer transfer = new Transfer("send", peer.id, peer.name);
-            transfer.label = paths.size() == 1 ? paths.get(0).getFileName().toString() : paths.size() + " items";
+            transfer.label = paths.size() == 1 ? (paths.get(0).getFileName() == null ? paths.get(0).toString() : paths.get(0).getFileName().toString()) : paths.size() + " items";
             transfer.sendPaths = List.copyOf(paths);
             remember(transfer);
             e.pool.submit(() -> runSend(transfer, paths));
