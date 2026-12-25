@@ -44,7 +44,9 @@ public final class NetworkToolsRegression {
         }
     }
 
-    private static void expect(int status, Runnable action, String label) {
+    @FunctionalInterface private interface Action { Object run() throws Exception; }
+
+    private static void expect(int status, Action action, String label) throws Exception {
         try { action.run(); }
         catch (Engine.ApiError error) {
             if (error.status == status) return;
