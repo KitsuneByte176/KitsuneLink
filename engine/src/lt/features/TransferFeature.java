@@ -91,6 +91,7 @@ public final class TransferFeature implements Feature {
         loadResumes();
         e.registerOp("offer", this::handleOffer);
         e.registerRoute("POST", "/api/send", this::apiSend);
+        e.registerRoute("POST", "/api/send/all", this::apiSendAll);
         e.registerRoute("POST", "/api/incoming/decide", this::apiDecide);
         e.registerRoute("POST", "/api/transfers/cancel", this::apiCancel);
         e.registerRoute("POST", "/api/transfers/first", r -> {
@@ -123,7 +124,7 @@ public final class TransferFeature implements Feature {
         final long created = System.currentTimeMillis();
         volatile String label = "", status = "pending", error = "", current = "", savedTo = "";
         volatile long total, done, finished;
-        volatile int files, filesDone;
+        volatile int files, filesDone, duplicates;
         volatile double speed;
         volatile boolean cancelled, encrypted;
         volatile SecureChannel ch;
@@ -184,7 +185,7 @@ public final class TransferFeature implements Feature {
             return Json.map(
                     "id", id, "direction", direction, "peerId", peerId, "peerName", peerName,
                     "label", label, "status", status, "error", error, "current", current,
-                    "total", total, "done", done, "files", files, "filesDone", filesDone,
+                    "total", total, "done", done, "files", files, "filesDone", filesDone, "duplicates", duplicates,
                     "speed", speed, "avgSpeed", done * 1000.0 / elapsed,
                     "encrypted", encrypted, "created", created, "finished", finished, "attempt", attempt, "queuePos", queuePos,
                     "canRetry", direction.equals("send") && finished > 0 && sendPaths != null
@@ -401,6 +402,25 @@ public final class TransferFeature implements Feature {
         remember(t);
         e.pool.submit(() -> runSend(t, paths));
         return Json.map("id", t.id);
+    }
+
+    private Object apiSendAll(Engine.Req r) {
+        List<Path> paths = new ArrayList<>();
+        for (Object o : Json.list(r.body, "paths")) if (o instanceof String value && !value.isBlank()) paths.add(Paths.get(value));
+        if (paths.isEmpty()) throw new Engine.ApiError(400, "Nothing to send");
+        for (Path path : paths) if (!Files.exists(path)) throw new Engine.ApiError(400, "Not found: " + path);
+        List<Object> queued = new ArrayList<>();
+        for (Peers.Peer peer : e.peers.all()) {
+            if (!e.peers.online(peer) || e.cfg.peerCode(peer.id) == null || e.cfg.peerBlocked(peer.id)) continue;
+            Transfer transfer = new Transfer("send", peer.id, peer.name);
+            transfer.label = paths.size() == 1 ? paths.get(0).getFileName().toString() : paths.size() + " items";
+            transfer.sendPaths = List.copyOf(paths);
+            remember(transfer);
+            e.pool.submit(() -> runSend(transfer, paths));
+            queued.add(Json.map("id", transfer.id, "peerId", peer.id, "peerName", peer.name));
+        }
+        if (queued.isEmpty()) throw new Engine.ApiError(409, "No paired devices are online");
+        return Json.map("ok", true, "queued", queued.size(), "transfers", queued);
     }
 
     private Object apiDecide(Engine.Req r) {
@@ -665,6 +685,12 @@ public final class TransferFeature implements Feature {
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    static boolean isDuplicateFile(Path existing, long expectedSize, String expectedHash) throws IOException, NoSuchAlgorithmException {
+        return expectedHash != null && expectedHash.matches("[0-9a-fA-F]{64}")
+                && Files.isRegularFile(existing) && Files.size(existing) == expectedSize
+                && expectedHash.equalsIgnoreCase(sha256(existing));
+    }
+
     // ================= receiving =================
 
     private void handleOffer(Engine.Session s, Map<String, Object> req) throws Exception {
@@ -887,7 +913,12 @@ public final class TransferFeature implements Feature {
                     discard = true; // next try starts this file from zero
                     throw new IOException("File arrived damaged or changed during transfer (checksum mismatch): " + rel);
                 }
-                commitVerifiedPart(part, dest);
+                if (isDuplicateFile(dest, size, receivedHash)) {
+                    Files.deleteIfExists(part);
+                    t.duplicates++;
+                } else {
+                    commitVerifiedPart(part, dest);
+                }
                 ok = true;
             } finally {
                 // On a dropped connection the .part file stays, so the next try can continue from it.
