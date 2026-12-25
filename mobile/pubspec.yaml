@@ -8,6 +8,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_secure_storage: ^9.2.4
+  cryptography: ^2.7.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
