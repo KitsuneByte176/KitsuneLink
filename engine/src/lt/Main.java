@@ -3,6 +3,7 @@ package lt;
 import lt.features.DiscoveryFeature;
 import lt.features.FolderPullFeature;
 import lt.features.HistoryFeature;
+import lt.features.ReleaseUpdateFeature;
 import lt.features.TrayFeature;
 import lt.features.PhoneFeature;
 import lt.features.SyncFeature;
