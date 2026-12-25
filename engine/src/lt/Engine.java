@@ -280,6 +280,7 @@ public final class Engine {
                 "speedLimitKB", cfg.speedLimitKB(),
                 "maxConcurrent", cfg.maxConcurrent(),
                 "downloadDir", cfg.downloadDir().toString(),
+                "receiveOrganization", cfg.receiveOrganization(),
                 "tcpPort", tcpPort,
                 "discoveryPort", discoveryPort,
                 "version", VERSION);
@@ -410,6 +411,10 @@ public final class Engine {
             if (r.body.get("notifications") instanceof Boolean b) cfg.setNotifications(b);
             if (r.body.get("speedLimitKB") instanceof Number n) cfg.setSpeedLimitKB(n.longValue());
             if (r.body.get("maxConcurrent") instanceof Number n) cfg.setMaxConcurrent(n.intValue());
+            if (r.body.get("receiveOrganization") instanceof String mode) {
+                try { cfg.setReceiveOrganization(mode); }
+                catch (IllegalArgumentException ex) { throw new ApiError(400, ex.getMessage()); }
+            }
             if (r.body.get("downloadDir") instanceof String dir && !dir.isBlank()) {
                 Path p = Paths.get(dir).toAbsolutePath();
                 try {
