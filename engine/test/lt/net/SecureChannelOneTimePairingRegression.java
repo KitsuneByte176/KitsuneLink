@@ -38,6 +38,26 @@ public final class SecureChannelOneTimePairingRegression {
             if (server.isAlive()) throw new AssertionError("server handshake did not finish");
             if (failure.get() != null) throw new AssertionError("server side failed", failure.get());
         }
+        // The long-lived code must remain accepted while a one-time code is active.
+        try (ServerSocket listener = new ServerSocket(0)) {
+            AtomicReference<Throwable> persistentFailure = new AtomicReference<>();
+            Thread server = new Thread(() -> {
+                try (Socket socket = listener.accept();
+                     SecureChannel channel = SecureChannel.server(socket, serverIdentity, persistent, temporary, true)) {
+                    if (channel.authenticatedWithOneTimeCode()) throw new AssertionError("persistent credential misidentified as temporary");
+                    channel.sendJson(Map.of("ok", true));
+                } catch (Throwable ex) { persistentFailure.set(ex); }
+            });
+            server.start();
+            try (Socket socket = new Socket("127.0.0.1", listener.getLocalPort());
+                 SecureChannel channel = SecureChannel.client(socket, clientIdentity, persistent, true, "server-id")) {
+                Map<String, Object> response = channel.recvJson();
+                if (!Boolean.TRUE.equals(response.get("ok"))) throw new AssertionError("persistent credential was not accepted");
+            }
+            server.join(10_000);
+            if (server.isAlive()) throw new AssertionError("persistent-code handshake did not finish");
+            if (persistentFailure.get() != null) throw new AssertionError("persistent-code server failed", persistentFailure.get());
+        }
         System.out.println("SecureChannelOneTimePairingRegression: PASS");
     }
 }
