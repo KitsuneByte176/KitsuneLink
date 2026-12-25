@@ -8,6 +8,7 @@ M0 foundation only:
 - Flutter application shell.
 - Passive discovery of desktop KitsuneLink broadcasts on UDP 45454, with malformed-packet and metadata-bound tests.
 - Stable mobile device ID and Ed25519 seed stored as a single record using Android encrypted secure storage / iOS Keychain through `flutter_secure_storage`.
+- Secure peer-key pin storage rejects silent key substitution and supports explicit pin removal/revocation.
 - Source-verified LTF2 constants and regression tests.
 - Secure LTF2 handshake, peer-key approval/pinning, encrypted session frames, transfers, and file access are not enabled yet.
 
