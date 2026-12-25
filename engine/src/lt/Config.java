@@ -390,9 +390,6 @@ public final class Config {
         save();
         return true;
     }
-    public synchronized boolean consumeOneTimeCode(String expected) {
-        return consumeOneTimeCode(expected, null);
-    }
     public synchronized boolean consumeOneTimeCode(String expected, String peerId) {
         String active = oneTimeCode();
         if (active == null || expected == null || !MessageDigest.isEqual(
