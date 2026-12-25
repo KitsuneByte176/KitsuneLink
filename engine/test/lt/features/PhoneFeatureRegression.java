@@ -59,7 +59,8 @@ public final class PhoneFeatureRegression {
                 // resumable upload: a disconnected/reselected file resumes at the server-confirmed byte offset
                 Resp init = post("/up/init?name=" + enc("resumable.bin") + "&size=10", cookie, "1", new byte[0]);
                 check(init.code == 200 && init.body.contains("\"offset\":0"), "resumable upload initialized: " + init.body);
-                String uploadId = init.body.replaceAll(".*\\"uploadId\\":\\"([a-f0-9]+)\\".*", "$1");
+                int idStart = init.body.indexOf("uploadId") + 11;
+                String uploadId = init.body.substring(idStart, init.body.indexOf('"', idStart));
                 check(uploadId.matches("[a-f0-9]{48}"), "opaque resume id returned");
                 Resp firstChunk = post("/up/chunk?id=" + uploadId + "&offset=0", cookie, "1", "1234".getBytes(StandardCharsets.UTF_8));
                 check(firstChunk.code == 200 && firstChunk.body.contains("\"offset\":4"), "first chunk accepted");
