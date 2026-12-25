@@ -556,6 +556,8 @@ final class DesktopTabs {
         private final Label deviceName = new Label("This device");
         private final Label address = muted("");
         private final Label code = new Label("-----");
+        private final Label oneTimeCode = muted("No temporary pairing code generated");
+        private final Button generateOneTimeCode = button("Generate 5-minute one-time code", this::generateOneTimeCode);
         private final Label emptyHint = muted("No other devices found yet. Keep KitsuneLink open on both PCs and connect them to the same Wi-Fi/network. If discovery is blocked, use Add by IP.");
         private List<Map<String, Object>> peers = List.of();
         private String peerSignature = "";
@@ -571,7 +573,8 @@ final class DesktopTabs {
             code.getStyleClass().add("pairing-code"); code.setFont(Font.font("Monospaced", 24));
             HBox codeButtons = buttonRow(button("Copy code", () -> { UiSupport.copy(code.getText()); win.setStatus("Pairing code copied"); }),
                     button("New code", this::newCode));
-            pairing.getChildren().addAll(cap, code, codeButtons);
+            oneTimeCode.setWrapText(true);
+            pairing.getChildren().addAll(cap, code, codeButtons, oneTimeCode, generateOneTimeCode);
             identity.getChildren().addAll(info, pairing);
 
             Label otherLabel = sectionTitle("Devices on your network");
@@ -609,6 +612,11 @@ final class DesktopTabs {
             List<String> ips = MainWindow.localAddresses();
             address.setText(ips.isEmpty() ? "" : "LAN address: " + String.join("  ·  ", ips.stream().map(ip -> ip + ":" + UiSupport.num(me, "tcpPort")).toList()));
             code.setText(UiSupport.str(me, "code", "-----"));
+            String temporary = UiSupport.str(me, "oneTimeCode", "");
+            long temporaryExpiry = UiSupport.num(me, "oneTimeCodeExpiresAt");
+            oneTimeCode.setText(temporary.isBlank() || temporaryExpiry <= System.currentTimeMillis()
+                    ? "No active one-time code"
+                    : "One-time code: " + temporary + "  ·  expires " + UiSupport.when(temporaryExpiry));
             List<Map<String, Object>> list = UiSupport.maps(state.get("peers"));
             String selectedFilter = deviceFilter.getValue();
             List<String> filters = new ArrayList<>(List.of("All devices", "Online", "Offline", "Favourites", "Paired", "Needs pairing", "Revoked"));
@@ -896,6 +904,18 @@ final class DesktopTabs {
                     result -> { peerSignature = ""; win.setStatus("Device forgotten"); win.pollNow(); },
                     ex -> UiSupport.warn(win.stage(), "Forget device", MainWindow.shortError(ex)));
         }
+        private void generateOneTimeCode() {
+            if (!UiSupport.confirm(win.stage(), "Generate one-time pairing code",
+                    "This code can pair one new device once and expires after five minutes. It does not replace your normal pairing code. Continue?")) return;
+            win.async(() -> win.client.post("/api/code/one-time", Map.of()), result -> {
+                String value = UiSupport.str(result, "oneTimeCode");
+                oneTimeCode.setText("One-time code: " + value + "  ·  expires in five minutes");
+                UiSupport.copy(value);
+                win.setStatus("One-time code generated and copied. It expires after five minutes or one successful pairing.");
+                win.pollNow();
+            }, ex -> UiSupport.warn(win.stage(), "One-time pairing code", MainWindow.shortError(ex)));
+        }
+
         private void newCode() {
             if (!UiSupport.confirm(win.stage(), "New pairing code", "Make a new pairing code? Other devices that saved the old code will need to enter the new one.")) return;
             win.async(() -> win.client.post("/api/code/regenerate", Map.of()), result -> { win.setStatus("A new pairing code was created"); win.pollNow(); },
