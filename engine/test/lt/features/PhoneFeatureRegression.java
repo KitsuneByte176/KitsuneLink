@@ -40,7 +40,7 @@ public final class PhoneFeatureRegression {
                 check(get("/?k=" + token, null, null).code == 403, "token cannot be used twice");
                 Resp page = get("/", cookie, null);
                 check(page.code == 200 && page.body.contains("KitsuneLink") && page.headers.get("Content-Security-Policy") != null, "page served with a CSP");
-                check(page.body.contains("id=\\"draw\\"") && page.body.contains("MediaRecorder") && page.body.contains("sendDraw"), "phone drawing pad and voice-note recorder are available");
+                check(page.body.contains("id=\\"draw\\"") && page.body.contains("voicePick") && page.body.contains("sendDraw"), "phone drawing pad and voice-note recorder are available");
                 check(get("/api/files", "klsess=forged", null).code == 401, "forged cookie refused");
 
                 // upload: confined to downloads/Phone, names sanitised, never overwrites
