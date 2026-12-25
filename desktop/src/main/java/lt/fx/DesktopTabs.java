@@ -203,7 +203,7 @@ final class DesktopTabs {
             });
             javafx.animation.RotateTransition foxWiggle = new javafx.animation.RotateTransition(Duration.seconds(2.8), mascot);
             foxWiggle.setFromAngle(-4); foxWiggle.setToAngle(4); foxWiggle.setAutoReverse(true);
-            foxWiggle.setCycleCount(javafx.animation.Animation.INDEFINITE); foxWiggle.play();
+            foxWiggle.setCycleCount(javafx.animation.Animation.INDEFINITE); if (!RuntimeProfile.lowResource()) foxWiggle.play();
             HBox hero = new HBox(16, mascot, heroCopy);
             hero.setAlignment(Pos.CENTER_LEFT);
             hero.getStyleClass().add("dashboard-hero");
