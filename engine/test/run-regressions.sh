@@ -28,6 +28,7 @@ for test in \
   PeerPermissionRegression \
   ShareAllowlistRegression \
   BandwidthScheduleRegression \
+  WakeOnLanRegression \
   lt.UiLinkRegression \
   lt.ContextMenuRegression \
   lt.features.PhoneFeatureRegression \
