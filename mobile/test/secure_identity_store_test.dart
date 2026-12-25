@@ -40,6 +40,21 @@ void main() {
     expect(await store.readPeerPin('desktop-1'), firstKey);
   });
 
+  test('stores a permanent pairing credential securely and removes it on revoke', () async {
+    final store = SecureIdentityStore(MemorySecretStore());
+    await store.savePeerCode('desktop-3', 'abcde-fghij');
+    expect(await store.readPeerCode('desktop-3'), 'ABCDEFGHIJ');
+    await store.forgetPeer('desktop-3');
+    expect(await store.readPeerCode('desktop-3'), isNull);
+  });
+
+  test('rejects malformed saved pairing credentials', () async {
+    final storage = MemorySecretStore();
+    storage.values['kitsunelink.peer-code.v1.desktop-4'] = 'too-short';
+    expect(() => SecureIdentityStore(storage).readPeerCode('desktop-4'),
+        throwsA(isA<StateError>()));
+  });
+
   test('peer revocation removes the stored pin', () async {
     final store = SecureIdentityStore(MemorySecretStore());
     final key = [
