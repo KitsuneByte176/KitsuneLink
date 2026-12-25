@@ -358,7 +358,7 @@ public final class PhoneFeature implements Feature {
     private void resumableUploadStatus(HttpExchange ex, String ip) throws IOException {
         String id = query(ex, "id");
         ResumableUpload u = id == null ? null : resumableUploads.get(id);
-        if (u == null || !u.ip.equals(ip)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
+        if (u == null || !u.ip.equals(ip) || expireIfStale(u)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
         synchronized (u) {
             u.touched = System.currentTimeMillis();
             json(ex, 200, Json.map("ok", true, "offset", u.received, "size", u.size, "name", u.name));
@@ -371,7 +371,7 @@ public final class PhoneFeature implements Feature {
         try { offset = Long.parseLong(query(ex, "offset")); }
         catch (Exception bad) { json(ex, 400, Json.map("ok", false, "error", "Invalid upload offset")); return; }
         ResumableUpload u = id == null ? null : resumableUploads.get(id);
-        if (u == null || !u.ip.equals(ip)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
+        if (u == null || !u.ip.equals(ip) || expireIfStale(u)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
         String cl = ex.getRequestHeaders().getFirst("Content-Length");
         long declared = -1;
         if (cl != null) try { declared = Long.parseLong(cl); } catch (NumberFormatException ignored) { }
@@ -404,7 +404,7 @@ public final class PhoneFeature implements Feature {
     private void finishResumableUpload(HttpExchange ex, String ip) throws IOException {
         String id = query(ex, "id");
         ResumableUpload u = id == null ? null : resumableUploads.get(id);
-        if (u == null || !u.ip.equals(ip)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
+        if (u == null || !u.ip.equals(ip) || expireIfStale(u)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
         synchronized (u) {
             if (u.received != u.size || Files.size(u.part) != u.size) {
                 json(ex, 409, Json.map("ok", false, "error", "Upload is incomplete", "offset", u.received)); return;
@@ -428,6 +428,15 @@ public final class PhoneFeature implements Feature {
                     "created", now, "finished", now, "encrypted", false, "savedTo", dir.toString()));
             e.notifyUser("Received from phone", finalName, false);
             json(ex, 200, Json.map("ok", true, "name", finalName, "size", u.size));
+        }
+    }
+
+    private boolean expireIfStale(ResumableUpload u) {
+        synchronized (u) {
+            if (u.touched >= System.currentTimeMillis() - UPLOAD_TTL_MS) return false;
+            if (resumableUploads.remove(u.id, u))
+                try { Files.deleteIfExists(u.part); } catch (IOException ignored) { }
+            return true;
         }
     }
 
