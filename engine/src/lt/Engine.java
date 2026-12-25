@@ -82,6 +82,7 @@ public final class Engine {
     public final Map<String, RawRoute> raws = new ConcurrentHashMap<>();
     private final Map<String, Supplier<Object>> stateParts = new LinkedHashMap<>();
     private final List<Feature> features = new ArrayList<>();
+    private final Map<String, Long> lastPokeAt = new ConcurrentHashMap<>();
     private Server server;
     private ApiServer api;
 
@@ -423,6 +424,73 @@ public final class Engine {
             String nonce = Json.str(req, "nonce", "");
             if (nonce.isBlank() || nonce.length() > 96) throw new IOException("Invalid diagnostic ping nonce");
             session.ch.sendJson(Json.map("ok", true, "op", "diag.pong", "nonce", nonce));
+        });
+        registerOp("diag.poke", (session, req) -> {
+            String nonce = Json.str(req, "nonce", "");
+            if (nonce.isBlank() || nonce.length() > 96) throw new IOException("Invalid poke nonce");
+            notifyUser("KitsuneLink poke", session.ch.peerName + " sent you a friendly poke.", false);
+            session.ch.sendJson(Json.map("ok", true, "op", "diag.poked", "nonce", nonce));
+        });
+        registerOp("diag.speed", (session, req) -> {
+            if (!session.ch.encrypted) throw new IOException("Speed test requires an encrypted connection");
+            long expected = Json.num(req, "bytes", -1);
+            if (expected < 65_536 || expected > (8L << 20)) throw new IOException("Invalid speed-test payload size");
+            long received = 0;
+            while (received < expected) {
+                SecureChannel.Frame frame = session.ch.recv();
+                if (frame.type() != SecureChannel.T_DATA || frame.body().length == 0 || received > expected - frame.body().length)
+                    throw new IOException("Invalid speed-test data frame");
+                received += frame.body().length;
+            }
+            session.ch.sendJson(Json.map("ok", true, "op", "diag.speed.done", "bytes", received));
+        });
+        registerRoute("POST", "/api/network/poke", r -> {
+            String peerId = Json.str(r.body, "peerId", "");
+            Peers.Peer peer = peers.get(peerId);
+            if (peer == null || cfg.peerCode(peerId) == null || cfg.peerBlocked(peerId))
+                throw new ApiError(403, "Choose a paired, trusted device");
+            long now = System.currentTimeMillis(), previous = lastPokeAt.getOrDefault(peerId, 0L);
+            if (now - previous < 30_000) throw new ApiError(429, "Wait 30 seconds before poking this device again");
+            String nonce = UUID.randomUUID().toString();
+            try (SecureChannel ch = open(peerId)) {
+                if (!ch.encrypted) throw new ApiError(409, "Pokes require an encrypted connection");
+                ch.sendJson(Json.map("op", "diag.poke", "nonce", nonce));
+                Map<String, Object> response = ch.recvJson();
+                if (!Json.bool(response, "ok", false) || !"diag.poked".equals(Json.str(response, "op", "")) || !nonce.equals(Json.str(response, "nonce", "")))
+                    throw new IOException("Invalid poke response");
+                lastPokeAt.put(peerId, now);
+                return Json.map("ok", true, "peer", peer.name);
+            } catch (ApiError ex) { throw ex; }
+            catch (Exception ex) { throw new ApiError(502, "Could not poke that device: " + ex.getMessage()); }
+        });
+        registerRoute("POST", "/api/network/speed-test", r -> {
+            String peerId = Json.str(r.body, "peerId", "");
+            int bytes = (int) Json.num(r.body, "bytes", 4L << 20);
+            if (bytes < 65_536 || bytes > (8 << 20)) throw new ApiError(400, "Speed test size must be between 64 KiB and 8 MiB");
+            Peers.Peer peer = peers.get(peerId);
+            if (peer == null || cfg.peerCode(peerId) == null || cfg.peerBlocked(peerId))
+                throw new ApiError(403, "Choose a paired, trusted device");
+            byte[] payload = new byte[bytes];
+            new SecureRandom().nextBytes(payload);
+            long started = System.nanoTime();
+            try (SecureChannel ch = open(peerId)) {
+                if (!ch.encrypted) throw new ApiError(409, "Speed test requires an encrypted connection");
+                ch.sendJson(Json.map("op", "diag.speed", "bytes", bytes));
+                int chunk = 256 * 1024;
+                for (int offset = 0; offset < payload.length; offset += chunk) {
+                    int count = Math.min(chunk, payload.length - offset);
+                    ch.send(SecureChannel.T_DATA, payload, offset, count);
+                }
+                Map<String, Object> response = ch.recvJson();
+                long elapsedNanos = Math.max(1, System.nanoTime() - started);
+                if (!Json.bool(response, "ok", false) || !"diag.speed.done".equals(Json.str(response, "op", "")) || Json.num(response, "bytes", -1) != bytes)
+                    throw new IOException("Invalid speed-test response");
+                double mibPerSecond = bytes * 1_000_000_000.0 / elapsedNanos / (1024.0 * 1024.0);
+                return Json.map("ok", true, "peer", peer.name, "bytes", bytes,
+                        "elapsedMillis", elapsedNanos / 1_000_000.0, "mibPerSecond", mibPerSecond,
+                        "measurement", "Encrypted one-way upload throughput including connection setup and remote processing");
+            } catch (ApiError ex) { throw ex; }
+            catch (Exception ex) { throw new ApiError(502, "Speed test failed: " + ex.getMessage()); }
         });
         registerRoute("POST", "/api/diagnostics/peer-quality", r -> {
             String peerId = Json.str(r.body, "peerId", "");
