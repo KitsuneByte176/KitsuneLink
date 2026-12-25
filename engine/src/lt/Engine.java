@@ -462,6 +462,11 @@ public final class Engine {
             try { packet = wakeOnLanPacket(mac); }
             catch (IllegalArgumentException ex) { throw new ApiError(400, ex.getMessage()); }
             try {
+                if (!broadcast.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))
+                    throw new ApiError(400, "Enter a numeric IPv4 broadcast address");
+                String[] octets = broadcast.split("\\.");
+                for (String octet : octets) if (Integer.parseInt(octet) > 255)
+                    throw new ApiError(400, "Enter a valid IPv4 broadcast address");
                 InetAddress target = InetAddress.getByName(broadcast);
                 if (!(target instanceof Inet4Address) || target.isMulticastAddress() || target.isLoopbackAddress())
                     throw new ApiError(400, "Enter a valid IPv4 broadcast address");
