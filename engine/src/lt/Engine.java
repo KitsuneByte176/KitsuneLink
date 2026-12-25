@@ -6,6 +6,10 @@ import lt.net.SecureChannel;
 import lt.net.Server;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.Inet4Address;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.file.Files;
@@ -107,6 +111,18 @@ public final class Engine {
                 new ThreadPoolExecutor.CallerRunsPolicy());
         this.throttle = new Throttle(cfg);
         this.scheduler = Executors.newScheduledThreadPool(1, daemon);
+    }
+
+    static byte[] wakeOnLanPacket(String mac) {
+        if (mac == null || !mac.matches("(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12}"))
+            throw new IllegalArgumentException("Enter a MAC address like AA:BB:CC:DD:EE:FF");
+        String hex = mac.replace(":", "").replace("-", "");
+        byte[] address = new byte[6];
+        for (int i = 0; i < 6; i++) address[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        byte[] packet = new byte[102];
+        Arrays.fill(packet, 0, 6, (byte) 0xFF);
+        for (int i = 0; i < 16; i++) System.arraycopy(address, 0, packet, 6 + i * 6, 6);
+        return packet;
     }
 
     private static RuntimeDiagnosticsHistory createRuntimeHistory(Path home) {
@@ -437,6 +453,26 @@ public final class Engine {
                 cfg.setDownloadDir(p);
             }
             return selfInfo();
+        });
+
+        registerRoute("POST", "/api/network/wake", r -> {
+            String mac = Json.str(r.body, "mac", "");
+            String broadcast = Json.str(r.body, "broadcast", "255.255.255.255");
+            byte[] packet;
+            try { packet = wakeOnLanPacket(mac); }
+            catch (IllegalArgumentException ex) { throw new ApiError(400, ex.getMessage()); }
+            try {
+                InetAddress target = InetAddress.getByName(broadcast);
+                if (!(target instanceof Inet4Address) || target.isMulticastAddress() || target.isLoopbackAddress())
+                    throw new ApiError(400, "Enter a valid IPv4 broadcast address");
+                try (DatagramSocket socket = new DatagramSocket()) {
+                    socket.setBroadcast(true);
+                    socket.send(new DatagramPacket(packet, packet.length, target, 9));
+                }
+            } catch (ApiError ex) { throw ex; }
+            catch (IOException ex) { throw new ApiError(502, "Could not send Wake-on-LAN packet: " + ex.getMessage()); }
+            cfg.securityEvent("wake_on_lan_sent", "", "Sent a Wake-on-LAN packet to " + mac);
+            return Json.map("ok", true);
         });
 
         registerRoute("POST", "/api/code/regenerate", r -> {
