@@ -16,9 +16,10 @@ Do not use this scaffold to connect to untrusted devices. The UI deliberately do
 
 ## Development
 
-Install Flutter stable, then from this directory run:
+Install Flutter stable. Generate the native platform folders once, then from this directory run:
 
 ```sh
+flutter create . --platforms=android,ios --project-name kitsunelink_mobile
 flutter pub get
 dart format lib test
 flutter analyze
