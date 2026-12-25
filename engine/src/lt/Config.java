@@ -122,6 +122,19 @@ public final class Config {
         if (!(d.get("bandwidthScheduleStart") instanceof String)) { d.put("bandwidthScheduleStart", "22:00"); changed = true; }
         if (!(d.get("bandwidthScheduleEnd") instanceof String)) { d.put("bandwidthScheduleEnd", "07:00"); changed = true; }
         if (!(d.get("bandwidthScheduleLimitKB") instanceof Number)) { d.put("bandwidthScheduleLimitKB", 512L); changed = true; }
+        try {
+            java.time.LocalTime start = java.time.LocalTime.parse(String.valueOf(d.get("bandwidthScheduleStart")));
+            java.time.LocalTime end = java.time.LocalTime.parse(String.valueOf(d.get("bandwidthScheduleEnd")));
+            if (start.equals(end)) throw new java.time.DateTimeException("empty schedule");
+        } catch (RuntimeException invalidSchedule) {
+            d.put("bandwidthScheduleStart", "22:00");
+            d.put("bandwidthScheduleEnd", "07:00");
+            d.put("bandwidthScheduleEnabled", false);
+            changed = true;
+        }
+        long scheduledLimit = ((Number) d.get("bandwidthScheduleLimitKB")).longValue();
+        long safeScheduledLimit = Math.max(1L, Math.min(10_000_000L, scheduledLimit));
+        if (scheduledLimit != safeScheduledLimit) { d.put("bandwidthScheduleLimitKB", safeScheduledLimit); changed = true; }
         if (!(d.get("shares") instanceof List)) { d.put("shares", new ArrayList<>()); changed = true; }
         if (!(d.get("peers") instanceof Map)) { d.put("peers", new LinkedHashMap<String, Object>()); changed = true; }
         if (!(d.get("blockedPeers") instanceof List)) { d.put("blockedPeers", new ArrayList<String>()); changed = true; }
