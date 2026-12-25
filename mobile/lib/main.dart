@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:kitsunelink_mobile/discovery/lan_discovery.dart';
+import 'package:kitsunelink_mobile/security/secure_identity_store.dart';
 
 void main() => runApp(const KitsuneLinkApp());
 
@@ -28,17 +29,28 @@ class _MobileHomePageState extends State<MobileHomePage> {
   final LanDiscovery _discovery = LanDiscovery();
   StreamSubscription<List<DiscoveredDevice>>? _subscription;
   List<DiscoveredDevice> _devices = const [];
+  MobileIdentity? _identity;
   String? _error;
   bool _scanning = false;
 
   @override
   void initState() {
     super.initState();
+    _loadIdentity();
     _startDiscovery();
   }
 
+  Future<void> _loadIdentity() async {
+    try {
+      final identity = await SecureIdentityStore(PlatformSecretStore()).loadOrCreate();
+      if (mounted) setState(() => _identity = identity);
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Secure identity storage unavailable: $error');
+    }
+  }
+
   Future<void> _startDiscovery() async {
-    setState(() { _scanning = true; _error = null; });
+    setState(() { _scanning = true; });
     try {
       await _discovery.start();
       await _subscription?.cancel();
@@ -58,6 +70,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
   void dispose() {
     _subscription?.cancel();
     _discovery.dispose();
+    _identity?.signingSeed.fillRange(0, _identity!.signingSeed.length, 0);
     super.dispose();
   }
 
@@ -85,11 +98,17 @@ class _MobileHomePageState extends State<MobileHomePage> {
                 'Desktop devices on your local network appear here. '
                 'Discovery is not authentication; secure pairing is required before transfers.',
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+              if (_identity != null)
+                Text('This phone identity: ' + _identity!.deviceId.substring(0, 8),
+                  style: Theme.of(context).textTheme.labelSmall),
+              if (_identity == null && _error == null)
+                const LinearProgressIndicator(),
               if (_error != null) Card(child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text('Local network discovery unavailable: ' + _error!),
+                child: Text(_error!),
               )),
+              const SizedBox(height: 12),
               if (_scanning && _devices.isEmpty)
                 const Center(child: CircularProgressIndicator()),
               if (!_scanning && _devices.isEmpty && _error == null)
