@@ -117,6 +117,11 @@ public final class Server {
                         oneTimeCode = engine.cfg.oneTimeCode();
                         ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), oneTimeCode, engine.cfg.encryption());
                         if (ch.authenticatedWithOneTimeCode()) {
+                            if (!ch.encrypted) {
+                                ch.sendJson(Json.map("ok", false, "error", "One-time pairing requires encryption to protect the persistent credential exchange. Enable encryption on at least one device."));
+                                ch.close();
+                                return;
+                            }
                             if (!engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey) || engine.cfg.peerBlocked(ch.peerId)) {
                                 Engine.log("Rejected one-time pairing from an untrusted or revoked device " + ch.peerId);
                                 ch.close();
