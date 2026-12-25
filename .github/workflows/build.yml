@@ -111,7 +111,6 @@ jobs:
 
   native-installer-packaging:
     name: Native installer (${{ matrix.os }} / ${{ matrix.type }})
-    needs: [desktop-build]
     strategy:
       fail-fast: false
       matrix:
