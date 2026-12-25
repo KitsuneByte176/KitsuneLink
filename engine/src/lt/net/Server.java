@@ -122,16 +122,21 @@ public final class Server {
                                 ch.close();
                                 return;
                             }
+                            String reservedFor = engine.cfg.oneTimeCodeReservedBy();
+                            if (reservedFor != null && !reservedFor.equals(ch.peerId)) {
+                                Engine.log("Rejected one-time pairing code already reserved for another device");
+                                ch.close();
+                                return;
+                            }
                             if (!engine.cfg.pinPeerKey(ch.peerId, ch.peerSigningKey) || engine.cfg.peerBlocked(ch.peerId)) {
                                 Engine.log("Rejected one-time pairing from an untrusted or revoked device " + ch.peerId);
                                 ch.close();
                                 return;
                             }
-                            if (!engine.cfg.consumeOneTimeCode(oneTimeCode)) {
+                            if (!engine.cfg.reserveOneTimeCode(oneTimeCode, ch.peerId)) {
                                 ch.close();
                                 return;
                             }
-                            SecureChannel.forgetCode(oneTimeCode);
                             peerValidated = true;
                         }
                     }
