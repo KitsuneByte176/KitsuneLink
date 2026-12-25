@@ -1,0 +1,325 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
+import 'dart:io';
+
+import 'package:cryptography/cryptography.dart';
+
+import '../security/secure_identity_store.dart';
+import 'ltf2.dart';
+import 'ltf2_crypto.dart';
+import 'ltf2_wire.dart';
+
+typedef FirstContactApproval = Future<bool> Function({
+  required String peerId,
+  required String peerName,
+  required String fingerprint,
+});
+
+class Ltf2PeerIdentity {
+  const Ltf2PeerIdentity({
+    required this.id,
+    required this.name,
+    required this.encodedSigningPublicKey,
+    required this.fingerprint,
+  });
+  final String id;
+  final String name;
+  final List<int> encodedSigningPublicKey;
+  final String fingerprint;
+}
+
+/// Client-side LTF2 handshake. A first-contact key is pinned only after the
+/// server proves possession by signing the authenticated transcript.
+abstract final class Ltf2Client {
+  static Future<Ltf2Session> connect({
+    required String host,
+    required int port,
+    required String pairingCode,
+    required MobileIdentity identity,
+    required SecureIdentityStore identityStore,
+    required FirstContactApproval approveFirstContact,
+    String? expectedPeerId,
+    String deviceName = 'KitsuneLink Mobile',
+  }) async {
+    if (host.isEmpty || port < 1 || port > 65535) {
+      throw ArgumentError('Invalid desktop address');
+    }
+    final socket = await Socket.connect(
+      host,
+      port,
+      timeout: const Duration(seconds: 10),
+    );
+    final reader = _SocketReader(socket);
+    try {
+      final ephemeral = await Ltf2Crypto.createEphemeralX25519();
+      final signingPair = await Ltf2Crypto.signingKeyPairFromSeed(identity.signingSeed);
+      final signingPublic = await Ltf2Crypto.ed25519PublicKey(signingPair);
+      final random = Random.secure();
+      final clientHello = Ltf2Wire.encodeHello(Ltf2Hello(
+        id: identity.deviceId,
+        name: deviceName,
+        nonce: List<int>.generate(16, (_) => random.nextInt(256)),
+        ephemeralPublicKey: Ltf2Crypto.x25519X509(
+          await Ltf2Crypto.x25519PublicKey(ephemeral),
+        ),
+        encryption: true,
+        signingPublicKey: signingPublic,
+      ));
+      final clientRaw = Ltf2Wire.encodeRawMessage(clientHello);
+      socket.add(clientRaw);
+      await socket.flush();
+
+      final serverRaw = await reader.readRaw(4096);
+      final serverHello = Ltf2Wire.parseHello(serverRaw);
+      if (expectedPeerId != null && expectedPeerId != serverHello.id) {
+        throw const Ltf2AuthenticationException(
+          'The address now belongs to a different KitsuneLink device.',
+        );
+      }
+      final pinned = await identityStore.readPeerPin(serverHello.id);
+      if (pinned != null && !_constantTimeEquals(pinned, serverHello.signingPublicKey)) {
+        throw const Ltf2AuthenticationException(
+          'The desktop identity key changed. Pairing was blocked.',
+        );
+      }
+      final fingerprint = await _fingerprint(serverHello.signingPublicKey);
+      if (pinned == null) {
+        final approved = await approveFirstContact(
+          peerId: serverHello.id,
+          peerName: serverHello.name,
+          fingerprint: fingerprint,
+        );
+        if (!approved) {
+          throw const Ltf2AuthenticationException('First-contact approval was declined.');
+        }
+      }
+
+      final codeKey = await Ltf2Crypto.deriveCodeKey(pairingCode);
+      final transcriptHash = await _sha256([...clientHello, ...serverRaw]);
+      final clientProof = await Ltf2Crypto.pairingProof(
+        codeKey: codeKey, role: 'C', transcriptHash: transcriptHash,
+      );
+      socket.add(Ltf2Wire.encodeRawMessage(clientProof));
+      final clientSignature = await Ltf2Crypto.signTranscript(
+        seed: identity.signingSeed,
+        transcript: transcriptHash,
+      );
+      socket.add(Ltf2Wire.encodeRawMessage(clientSignature));
+      await socket.flush();
+
+      final serverProof = await reader.readRaw(64);
+      final expectedProof = await Ltf2Crypto.pairingProof(
+        codeKey: codeKey, role: 'S', transcriptHash: transcriptHash,
+      );
+      if (!_constantTimeEquals(serverProof, expectedProof)) {
+        throw const Ltf2AuthenticationException('Wrong pairing code.');
+      }
+      final serverSignature = await reader.readRaw(256);
+      final validSignature = await Ltf2Crypto.verifyTranscript(
+        encodedPublicKey: serverHello.signingPublicKey,
+        transcript: transcriptHash,
+        signature: serverSignature,
+      );
+      if (!validSignature) {
+        throw const Ltf2AuthenticationException('Desktop identity signature is invalid.');
+      }
+      if (pinned == null &&
+          !await identityStore.pinPeerKeyAfterApproval(
+            serverHello.id, serverHello.signingPublicKey,
+          )) {
+        throw const Ltf2AuthenticationException('Desktop identity pin changed during pairing.');
+      }
+
+      final shared = await Ltf2Crypto.x25519SharedSecret(
+        localKeyPair: ephemeral,
+        remoteRawPublicKey: Ltf2Crypto.x25519RawFromX509(
+          serverHello.ephemeralPublicKey,
+        ),
+      );
+      final sendKey = await Ltf2Crypto.deriveDirectionKey(
+        codeKey: codeKey,
+        sharedSecret: shared,
+        transcriptHash: transcriptHash,
+        direction: 'c2s',
+      );
+      final receiveKey = await Ltf2Crypto.deriveDirectionKey(
+        codeKey: codeKey,
+        sharedSecret: shared,
+        transcriptHash: transcriptHash,
+        direction: 's2c',
+      );
+      // Mobile always requests encryption, so the negotiated session is encrypted.
+      return Ltf2Session._(
+        socket: socket,
+        reader: reader,
+        peer: Ltf2PeerIdentity(
+          id: serverHello.id,
+          name: serverHello.name,
+          encodedSigningPublicKey: serverHello.signingPublicKey,
+          fingerprint: fingerprint,
+        ),
+        sendKey: sendKey,
+        receiveKey: receiveKey,
+      );
+    } catch (_) {
+      socket.destroy();
+      rethrow;
+    } finally {
+      // Identity seeds are owned by SecureIdentityStore/UI and are not modified here.
+    }
+  }
+
+  static Future<Uint8List> _sha256(List<int> bytes) async {
+    final digest = await Hash.sha256().hash(bytes);
+    return Uint8List.fromList(digest.bytes);
+  }
+
+  static Future<String> _fingerprint(List<int> encodedKey) async {
+    final digest = await _sha256(encodedKey);
+    return digest.map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join().toUpperCase().replaceAllMapped(
+          RegExp(r'.{2}'), (m) => '${m[0]}:',
+        ).replaceFirst(RegExp(r':$'), '');
+  }
+
+  static bool _constantTimeEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+}
+
+class Ltf2AuthenticationException implements Exception {
+  const Ltf2AuthenticationException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class Ltf2Frame {
+  const Ltf2Frame({required this.type, required this.body});
+  final int type;
+  final Uint8List body;
+}
+
+/// Encrypted LTF2 frame transport. The caller must implement the existing
+/// engine JSON commands and data-transfer state machine above this boundary.
+class Ltf2Session {
+  Ltf2Session._({
+    required Socket socket,
+    required _SocketReader reader,
+    required this.peer,
+    required List<int> sendKey,
+    required List<int> receiveKey,
+  }) : _socket = socket,
+       _reader = reader,
+       _sendKey = Uint8List.fromList(sendKey),
+       _receiveKey = Uint8List.fromList(receiveKey);
+
+  final Socket _socket;
+  final _SocketReader _reader;
+  final Uint8List _sendKey, _receiveKey;
+  final Ltf2PeerIdentity peer;
+  int _sendCounter = 0, _receiveCounter = 0;
+  bool _closed = false;
+  final _sendLock = _AsyncLock();
+
+  Future<void> sendFrame(int type, List<int> body) async {
+    if (_closed) throw StateError('LTF2 session is closed');
+    if (type < 0 || type > 255 || body.length + 1 > Ltf2.maxFrameBytes) {
+      throw ArgumentError('Invalid or oversized LTF2 frame');
+    }
+    await _sendLock.synchronized(() async {
+      final plaintext = Uint8List(body.length + 1)..[0] = type;
+      plaintext.setRange(1, plaintext.length, body);
+      final encrypted = await Ltf2Crypto.encryptFrame(
+        key: _sendKey,
+        counter: _sendCounter,
+        plaintext: plaintext,
+      );
+      final packet = Uint8List(4 + encrypted.length);
+      ByteData.sublistView(packet).setUint32(0, encrypted.length, Endian.big);
+      packet.setRange(4, packet.length, encrypted);
+      _socket.add(packet);
+      await _socket.flush();
+      _sendCounter++;
+    });
+  }
+
+  Future<Ltf2Frame> receiveFrame() async {
+    if (_closed) throw StateError('LTF2 session is closed');
+    final lengthBytes = await _reader.readExact(4);
+    final length = ByteData.sublistView(Uint8List.fromList(lengthBytes))
+        .getUint32(0, Endian.big);
+    if (length < 17 || length > Ltf2.maxFrameBytes + 64) {
+      throw const FormatException('Invalid LTF2 encrypted frame length');
+    }
+    final encrypted = await _reader.readExact(length);
+    final plaintext = await Ltf2Crypto.decryptFrame(
+      key: _receiveKey,
+      counter: _receiveCounter,
+      ciphertextAndTag: encrypted,
+    );
+    if (plaintext.isEmpty) throw const FormatException('Empty LTF2 frame');
+    _receiveCounter++;
+    return Ltf2Frame(type: plaintext[0], body: Uint8List.fromList(plaintext.sublist(1)));
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _sendKey.fillRange(0, _sendKey.length, 0);
+    _receiveKey.fillRange(0, _receiveKey.length, 0);
+    await _reader.close();
+    _socket.destroy();
+  }
+}
+
+class _SocketReader {
+  _SocketReader(Socket socket) : _iterator = StreamIterator<List<int>>(socket);
+  final StreamIterator<List<int>> _iterator;
+  final List<int> _buffer = [];
+  bool _done = false;
+
+  Future<List<int>> readExact(int count) async {
+    if (count < 0 || count > Ltf2.maxFrameBytes + 4096) {
+      throw const FormatException('Invalid LTF2 read length');
+    }
+    while (_buffer.length < count && !_done) {
+      _done = !await _iterator.moveNext().timeout(const Duration(seconds: 60));
+      if (!_done) _buffer.addAll(_iterator.current);
+    }
+    if (_buffer.length < count) throw const SocketException('Unexpected end of LTF2 stream');
+    final result = _buffer.sublist(0, count);
+    _buffer.removeRange(0, count);
+    return result;
+  }
+
+  Future<List<int>> readRaw(int max) async {
+    final header = await readExact(4);
+    final length = ByteData.sublistView(Uint8List.fromList(header)).getUint32(0, Endian.big);
+    if (length > max) throw const FormatException('Oversized LTF2 handshake message');
+    return readExact(length);
+  }
+
+  Future<void> close() => _iterator.cancel();
+}
+
+class _AsyncLock {
+  Future<void> _tail = Future<void>.value();
+  Future<T> synchronized<T>(Future<T> Function() action) {
+    final result = Completer<T>();
+    _tail = _tail.then((_) async {
+      try {
+        result.complete(await action());
+      } catch (error, stack) {
+        result.completeError(error, stack);
+      }
+    });
+    return result.future;
+  }
+}
