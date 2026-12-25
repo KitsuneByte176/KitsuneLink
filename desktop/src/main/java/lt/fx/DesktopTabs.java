@@ -695,7 +695,16 @@ final class DesktopTabs {
             return true;
         }
         private void sendToAll() {
-            List<Path> paths = UiSupport.chooseFiles(win.stage(), "Choose files to send to all paired devices");
+            ChoiceDialog<String> kind = new ChoiceDialog<>("Files", List.of("Files", "Folder"));
+            kind.initOwner(win.stage()); kind.setTitle("Send to all paired devices");
+            kind.setHeaderText("Choose what to send");
+            Optional<String> selectedKind = kind.showAndWait();
+            if (selectedKind.isEmpty()) return;
+            List<Path> paths;
+            if (selectedKind.get().equals("Folder")) {
+                Path folder = UiSupport.chooseFolder(win.stage(), "Choose a folder to send to all paired devices", null);
+                paths = folder == null ? List.of() : List.of(folder);
+            } else paths = UiSupport.chooseFiles(win.stage(), "Choose files to send to all paired devices");
             if (paths.isEmpty()) return;
             List<Map<String, Object>> targets = peers.stream()
                     .filter(p -> UiSupport.bool(p, "online") && UiSupport.bool(p, "hasCode") && !UiSupport.bool(p, "blocked")).toList();
