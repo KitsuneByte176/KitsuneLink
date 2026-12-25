@@ -26,6 +26,7 @@ for test in \
   lt.ConfigRecoveryRegression \
   lt.ConfigUpgradeRegression \
   DeviceProfileRegression \
+  NetworkToolsRegression \
   DeviceIdentityRegression \
   lt.OneTimePairingCodeRegression \
   PeerPermissionRegression \
