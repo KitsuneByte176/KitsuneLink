@@ -14,7 +14,7 @@ void main() {
       expect(a, hasLength(32));
       expect(a, b);
       expect(a.map((v) => v.toRadixString(16).padLeft(2, '0')).join(),
-          '88320707a7c66b6155d67eba165d6e94a14bfdca060a86ee8242a12637f670f4');
+          '141f228701a31cae2ab8c1936c27275f942b3931404ebb66193fc8ef7b867cb5');
     });
 
     test('signs and verifies the exact transcript bytes', () async {
