@@ -5,6 +5,9 @@ import java.util.Comparator;
 
 /** Ensures an older partial config upgrades in place without losing user data or identity. */
 public final class ConfigUpgradeRegression {
+    /** Escape a path for embedding in a JSON string (Windows paths contain backslashes). */
+    private static String json(Path p) { return p.toString().replace("\\", "\\\\"); }
+
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("kitsunelink-config-upgrade-");
         try {
@@ -22,7 +25,7 @@ public final class ConfigUpgradeRegression {
                       "blockedPeers":["revoked-peer"],
                       "legacyExtension":{"keep":"untouched"}
                     }
-                    """.formatted(root.resolve("downloads"), root.resolve("shared"));
+                    """.formatted(json(root.resolve("downloads")), json(root.resolve("shared")));
             Files.writeString(home.resolve("config.json"), legacy);
 
             Config upgraded = new Config(home);
