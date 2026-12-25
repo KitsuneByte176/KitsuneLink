@@ -908,12 +908,12 @@ final class DesktopTabs {
         }
         private void generateOneTimeCode() {
             if (!UiSupport.confirm(win.stage(), "Generate one-time pairing code",
-                    "This code can pair one new device once and expires after five minutes. It does not replace your normal pairing code. Continue?")) return;
+                    "This code can pair one new device once and expires after five minutes. At least one device must have encryption enabled so the persistent credential can be exchanged safely. It does not replace your normal pairing code. Continue?")) return;
             win.async(() -> win.client.post("/api/code/one-time", Map.of()), result -> {
                 String value = UiSupport.str(result, "oneTimeCode");
                 oneTimeCode.setText("One-time code: " + value + "  ·  expires in five minutes");
                 UiSupport.copy(value);
-                win.setStatus("One-time code generated and copied. It expires after five minutes or one successful pairing.");
+                win.setStatus("One-time code generated and copied. It expires after five minutes or one confirmed pairing; encryption is required.");
                 win.pollNow();
             }, ex -> UiSupport.warn(win.stage(), "One-time pairing code", MainWindow.shortError(ex)));
         }
