@@ -51,7 +51,7 @@ jobs:
           cache: true
       - name: Generate Android platform project
         working-directory: mobile
-        run: flutter create . --platforms=android --project-name kitsunelink_mobile
+        run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
       - name: Generate KitsuneLink app icons
         run: python scripts/generate-icons.py
       - name: Resolve packages
@@ -82,7 +82,7 @@ jobs:
           cache: true
       - name: Generate iOS platform project
         working-directory: mobile
-        run: flutter create . --platforms=ios --project-name kitsunelink_mobile
+        run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
       - name: Declare local-network privacy purpose
         working-directory: mobile
         run: |
