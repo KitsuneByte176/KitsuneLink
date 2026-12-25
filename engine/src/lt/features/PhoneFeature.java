@@ -37,6 +37,18 @@ public final class PhoneFeature implements Feature {
     static final int MAX_TEXT = 200_000;
     static final int MAX_SESSIONS = 8;
     private static final SecureRandom RNG = new SecureRandom();
+    private static final int UPLOAD_CHUNK = 1 << 20;
+    private static final long UPLOAD_TTL_MS = 24L * 60 * 60 * 1000;
+    private static final class ResumableUpload {
+        final String id, ip, name;
+        final long size;
+        final Path part;
+        long received, touched;
+        ResumableUpload(String id, String ip, String name, long size, Path part) {
+            this.id=id; this.ip=ip; this.name=name; this.size=size; this.part=part;
+            this.touched=System.currentTimeMillis();
+        }
+    }
 
     private record Session(String id, String ip, long expires) {}
 
@@ -48,6 +60,7 @@ public final class PhoneFeature implements Feature {
     private final Map<String, Long> pairing = new ConcurrentHashMap<>();
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Semaphore uploads = new Semaphore(4);
+    private final Map<String, ResumableUpload> resumableUploads = new ConcurrentHashMap<>();
     private volatile long lastActivity = System.currentTimeMillis();
 
     public PhoneFeature(BiConsumer<String, String> textSink) { this.textSink = textSink; }
@@ -216,6 +229,10 @@ public final class PhoneFeature implements Feature {
 
             if (method.equals("GET") && path.equals("/api/files")) { listFiles(ex); return; }
             if (method.equals("GET") && path.startsWith("/dl/")) { download(ex, path.substring(4)); return; }
+            if (method.equals("POST") && path.equals("/up/init")) { initResumableUpload(ex, ip, s); return; }
+            if (method.equals("GET") && path.equals("/up/status")) { resumableUploadStatus(ex, ip); return; }
+            if (method.equals("POST") && path.equals("/up/chunk")) { writeUploadChunk(ex, ip); return; }
+            if (method.equals("POST") && path.equals("/up/finish")) { finishResumableUpload(ex, ip); return; }
             if (method.equals("POST") && path.equals("/up")) { upload(ex, ip); return; }
             if (method.equals("POST") && path.equals("/text")) { receiveText(ex, ip); return; }
             text(ex, 404, "Not found");
@@ -295,6 +312,129 @@ public final class PhoneFeature implements Feature {
         if (size == 0) return;
         try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS); OutputStream out = ex.getResponseBody()) {
             in.transferTo(out);
+        }
+    }
+
+
+    private void initResumableUpload(HttpExchange ex, String ip, Session session) throws IOException {
+        String name = query(ex, "name");
+        String rawSize = query(ex, "size");
+        String resumeId = query(ex, "resume");
+        long size;
+        try { size = Long.parseLong(rawSize == null ? "" : rawSize); }
+        catch (NumberFormatException bad) { json(ex, 400, Json.map("ok", false, "error", "Invalid file size")); return; }
+        if (name == null || name.isBlank() || size < 0 || size > MAX_UPLOAD) {
+            json(ex, 400, Json.map("ok", false, "error", "Invalid file name or size")); return;
+        }
+        Path dir = uploadDir();
+        if (Files.isSymbolicLink(dir)) { json(ex, 500, Json.map("ok", false, "error", "The receive folder is not safe to use")); return; }
+        Files.createDirectories(dir);
+        if (Files.getFileStore(dir).getUsableSpace() < size + (100L << 20)) {
+            json(ex, 507, Json.map("ok", false, "error", "Not enough free space on the PC")); return;
+        }
+        synchronized (resumableUploads) {
+            pruneResumableUploads();
+            ResumableUpload existing = resumeId == null ? null : resumableUploads.get(resumeId);
+            if (existing != null) {
+                if (!existing.ip.equals(ip) || !existing.name.equals(name) || existing.size != size) {
+                    json(ex, 409, Json.map("ok", false, "error", "That resume record does not match this file")); return;
+                }
+                existing.touched = System.currentTimeMillis();
+                json(ex, 200, Json.map("ok", true, "uploadId", existing.id, "offset", existing.received, "chunkSize", UPLOAD_CHUNK));
+                return;
+            }
+            String id = randomHex(24);
+            Path part = dir.resolve(".phone-resume-" + id + ".part");
+            Files.createFile(part);
+            ResumableUpload upload = new ResumableUpload(id, ip, name, size, part);
+            resumableUploads.put(id, upload);
+            json(ex, 200, Json.map("ok", true, "uploadId", id, "offset", 0, "chunkSize", UPLOAD_CHUNK));
+        }
+    }
+
+    private void resumableUploadStatus(HttpExchange ex, String ip) throws IOException {
+        String id = query(ex, "id");
+        ResumableUpload u = id == null ? null : resumableUploads.get(id);
+        if (u == null || !u.ip.equals(ip)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
+        synchronized (u) {
+            u.touched = System.currentTimeMillis();
+            json(ex, 200, Json.map("ok", true, "offset", u.received, "size", u.size, "name", u.name));
+        }
+    }
+
+    private void writeUploadChunk(HttpExchange ex, String ip) throws IOException {
+        String id = query(ex, "id");
+        long offset;
+        try { offset = Long.parseLong(query(ex, "offset")); }
+        catch (Exception bad) { json(ex, 400, Json.map("ok", false, "error", "Invalid upload offset")); return; }
+        ResumableUpload u = id == null ? null : resumableUploads.get(id);
+        if (u == null || !u.ip.equals(ip)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
+        String cl = ex.getRequestHeaders().getFirst("Content-Length");
+        long declared = -1;
+        if (cl != null) try { declared = Long.parseLong(cl); } catch (NumberFormatException ignored) { }
+        if (declared < 0 || declared > UPLOAD_CHUNK || offset < 0) {
+            json(ex, 413, Json.map("ok", false, "error", "Invalid chunk size")); return;
+        }
+        byte[] data;
+        try (InputStream in = ex.getRequestBody()) { data = in.readNBytes(UPLOAD_CHUNK + 1); }
+        if (data.length != declared || data.length == 0 || data.length > UPLOAD_CHUNK) {
+            json(ex, 400, Json.map("ok", false, "error", "Incomplete or oversized chunk")); return;
+        }
+        synchronized (u) {
+            if (offset != u.received) {
+                json(ex, 409, Json.map("ok", false, "error", "Offset mismatch", "offset", u.received)); return;
+            }
+            if (u.received > u.size - data.length) {
+                json(ex, 413, Json.map("ok", false, "error", "Chunk exceeds declared file size")); return;
+            }
+            if (Files.isSymbolicLink(u.part)) { json(ex, 500, Json.map("ok", false, "error", "Upload temporary file is unsafe")); return; }
+            try (OutputStream out = Files.newOutputStream(u.part, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+                out.write(data);
+            }
+            u.received += data.length;
+            u.touched = System.currentTimeMillis();
+            lastActivity = u.touched;
+            json(ex, 200, Json.map("ok", true, "offset", u.received));
+        }
+    }
+
+    private void finishResumableUpload(HttpExchange ex, String ip) throws IOException {
+        String id = query(ex, "id");
+        ResumableUpload u = id == null ? null : resumableUploads.get(id);
+        if (u == null || !u.ip.equals(ip)) { json(ex, 404, Json.map("ok", false, "error", "Resume record not found")); return; }
+        synchronized (u) {
+            if (u.received != u.size || Files.size(u.part) != u.size) {
+                json(ex, 409, Json.map("ok", false, "error", "Upload is incomplete", "offset", u.received)); return;
+            }
+            Path dir = uploadDir();
+            String finalName = null;
+            for (int attempt=0; attempt<5 && finalName==null; attempt++) {
+                String candidate = PathSafe.unique(dir, PathSafe.sanitize(u.name));
+                try { Files.move(u.part, dir.resolve(candidate), StandardCopyOption.ATOMIC_MOVE); finalName=candidate; }
+                catch (FileAlreadyExistsException raced) { }
+                catch (AtomicMoveNotSupportedException unsupported) {
+                    if (Files.exists(dir.resolve(candidate))) continue;
+                    Files.move(u.part, dir.resolve(candidate)); finalName=candidate;
+                }
+            }
+            if (finalName == null) { json(ex, 500, Json.map("ok", false, "error", "Could not safely name the received file")); return; }
+            resumableUploads.remove(u.id, u);
+            long now=System.currentTimeMillis();
+            e.history.add(Json.map("id", "phone-" + randomHex(4), "direction", "receive", "peerId", "phone", "peerName", "Phone (" + ip + ")",
+                    "label", finalName, "status", "done", "error", "", "files", 1, "filesDone", 1, "total", u.size, "done", u.size,
+                    "created", now, "finished", now, "encrypted", false, "savedTo", dir.toString()));
+            e.notifyUser("Received from phone", finalName, false);
+            json(ex, 200, Json.map("ok", true, "name", finalName, "size", u.size));
+        }
+    }
+
+    private void pruneResumableUploads() {
+        long cutoff=System.currentTimeMillis()-UPLOAD_TTL_MS;
+        for (ResumableUpload u : resumableUploads.values()) {
+            synchronized (u) {
+                if (u.touched < cutoff && resumableUploads.remove(u.id, u))
+                    try { Files.deleteIfExists(u.part); } catch (IOException ignored) { }
+            }
         }
     }
 
@@ -419,13 +559,27 @@ public final class PhoneFeature implements Feature {
               }catch(e){$('files').textContent='Could not load the list. Is KitsuneLink still running?'}}
             $('pickBtn').onclick=()=>$('pick').click();
             $('pick').onchange=()=>{for(const f of $('pick').files)up(f);$('pick').value=''};
-            function up(f){const box=document.createElement('div');box.className='row';box.style.display='block';
+            async function up(f){const box=document.createElement('div');box.className='row';box.style.display='block';
               const t=document.createElement('div');t.textContent=f.name+' ('+size(f.size)+')';const p=document.createElement('progress');p.max=100;p.value=0;const m=document.createElement('div');m.className='mut';
               box.append(t,p,m);$('ups').append(box);
-              const x=new XMLHttpRequest();x.open('POST','/up?name='+encodeURIComponent(f.name));x.setRequestHeader('X-KL','1');
-              x.upload.onprogress=e=>{if(e.lengthComputable)p.value=100*e.loaded/e.total};
-              x.onload=()=>{if(x.status==200){p.value=100;m.textContent='Sent';m.className='ok'}else{m.textContent='Failed';m.className='bad'}};
-              x.onerror=()=>{m.textContent='Failed';m.className='bad'};x.send(f)}
+              const key='kl-upload:'+f.name+':'+f.size+':'+f.lastModified;let id=null;
+              try{id=localStorage.getItem(key)}catch(e){}
+              const request=async(url,opts={})=>{opts.headers=Object.assign({},H,opts.headers||{});const r=await fetch(url,opts);let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw new Error(d.error||'Upload request failed');return d};
+              try{
+                let init=await request('/up/init?name='+encodeURIComponent(f.name)+'&size='+f.size+(id?'&resume='+encodeURIComponent(id):''),{method:'POST'});
+                id=init.uploadId;try{localStorage.setItem(key,id)}catch(e){}
+                let offset=init.offset;p.value=f.size?100*offset/f.size:100;
+                while(offset<f.size){
+                  const end=Math.min(offset+init.chunkSize,f.size),chunk=f.slice(offset,end);
+                  try{const d=await request('/up/chunk?id='+encodeURIComponent(id)+'&offset='+offset,{method:'POST',body:chunk,headers:{'Content-Type':'application/octet-stream'}});offset=d.offset}
+                  catch(err){const st=await request('/up/status?id='+encodeURIComponent(id));offset=st.offset;if(offset===end){}else throw err}
+                  p.value=f.size?100*offset/f.size:100;m.textContent='Uploading… '+size(offset)+' / '+size(f.size);
+                }
+                const done=await request('/up/finish?id='+encodeURIComponent(id),{method:'POST'});
+                try{localStorage.removeItem(key)}catch(e){}
+                p.value=100;m.textContent='Sent — '+done.name;m.className='ok';
+              }catch(err){m.textContent='Paused. Re-select the same file to resume.';m.className='bad'}
+            }
             $('sendTxt').onclick=async()=>{const v=$('txt').value;if(!v.trim())return;
               const r=await fetch('/text',{method:'POST',headers:H,body:v});$('txtMsg').textContent=r.ok?'Sent':'Could not send';if(r.ok)$('txt').value=''};
             load();setInterval(load,15000);
