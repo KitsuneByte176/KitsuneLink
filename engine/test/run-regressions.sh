@@ -27,7 +27,7 @@ for test in \
   lt.ConfigUpgradeRegression \
   DeviceProfileRegression \
   DeviceIdentityRegression \
-  OneTimePairingCodeRegression \
+  lt.OneTimePairingCodeRegression \
   PeerPermissionRegression \
   ShareAllowlistRegression \
   lt.BandwidthScheduleRegression \
