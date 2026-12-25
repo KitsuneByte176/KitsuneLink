@@ -56,6 +56,24 @@ public final class PhoneFeatureRegression {
                 check(post("/up?name=x.txt", null, "1", "no cookie".getBytes(StandardCharsets.UTF_8)).code == 401, "upload without session refused");
                 check(names(phoneDir).stream().noneMatch(n -> n.endsWith(".part")), "no partial files left behind");
 
+                // resumable upload: a disconnected/reselected file resumes at the server-confirmed byte offset
+                Resp init = post("/up/init?name=" + enc("resumable.bin") + "&size=10", cookie, "1", new byte[0]);
+                check(init.code == 200 && init.body.contains("\"offset\":0"), "resumable upload initialized: " + init.body);
+                String uploadId = init.body.replaceAll(".*\\"uploadId\\":\\"([a-f0-9]+)\\".*", "$1");
+                check(uploadId.matches("[a-f0-9]{48}"), "opaque resume id returned");
+                Resp firstChunk = post("/up/chunk?id=" + uploadId + "&offset=0", cookie, "1", "1234".getBytes(StandardCharsets.UTF_8));
+                check(firstChunk.code == 200 && firstChunk.body.contains("\"offset\":4"), "first chunk accepted");
+                Resp resumed = post("/up/init?name=" + enc("resumable.bin") + "&size=10&resume=" + uploadId, cookie, "1", new byte[0]);
+                check(resumed.code == 200 && resumed.body.contains("\"offset\":4"), "reselect resumes from saved offset");
+                check(get("/up/status?id=" + uploadId, cookie, null).body.contains("\"offset\":4"), "resume status reports durable offset");
+                check(post("/up/chunk?id=" + uploadId + "&offset=0", cookie, "1", "wrong".getBytes(StandardCharsets.UTF_8)).code == 409, "stale offset is rejected");
+                Resp lastChunk = post("/up/chunk?id=" + uploadId + "&offset=4", cookie, "1", "567890".getBytes(StandardCharsets.UTF_8));
+                check(lastChunk.code == 200 && lastChunk.body.contains("\"offset\":10"), "remaining bytes accepted");
+                Resp finished = post("/up/finish?id=" + uploadId, cookie, "1", new byte[0]);
+                check(finished.code == 200 && finished.body.contains("\"name\":\"resumable.bin\""), "resumable upload finalized");
+                check(Files.readString(phoneDir.resolve("resumable.bin")).equals("1234567890"), "resumed content intact");
+                check(get("/up/status?id=" + uploadId, cookie, null).code == 404, "finished resume token invalidated");
+
                 // text
                 check(post("/text", cookie, "1", "https://example.org".getBytes(StandardCharsets.UTF_8)).code == 200 && texts.size() == 1, "text delivered");
 
