@@ -970,9 +970,15 @@ final class DesktopTabs {
         private boolean currentExpired;
         private String ids = "";
         private String downloadDir = "";
+        private final Preferences celebrationPrefs = Preferences.userNodeForPackage(MainWindow.class);
+        private final Label celebration = new Label("🎉  Transfer complete!  ✨");
+        private final Map<String, String> previousStatuses = new HashMap<>();
+        private boolean transferStateInitialized;
         TransfersTab(MainWindow win) {
             this.win = win; setSpacing(14); setPadding(new Insets(20, 22, 20, 22)); getStyleClass().add("tab-page");
             table.getStyleClass().add("data-table");
+            celebration.setStyle("-fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: #f39a43;");
+            celebration.setVisible(false); celebration.setManaged(false);
             table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
             table.getColumns().addAll(
                     mapColumn("Direction", t -> UiSupport.str(t, "direction").equals("send") ? "↑ Sending" : "↓ Receiving", 105),
@@ -993,7 +999,7 @@ final class DesktopTabs {
             VBox.setVgrow(table, Priority.ALWAYS);
             HBox actions = buttonRow(button("Cancel selected", this::cancel), button("Send next", this::sendNext), button("Retry / resume selected", this::retry),
                     button("Clear finished", this::clear), button("Open received files folder", this::openFolder));
-            getChildren().addAll(sectionTitle("Current transfers"), table, actions);
+            getChildren().addAll(sectionTitle("Current transfers"), celebration, table, actions);
         }
         void onState(Map<String, Object> state) {
             Map<String, Object> me = (Map<String, Object>) state.getOrDefault("self", Map.of());
@@ -1011,12 +1017,30 @@ final class DesktopTabs {
             win.setBadge("Transfers", pending.size() + (current != null && !currentExpired ? 1 : 0));
             if (!pending.isEmpty() && current == null) Platform.runLater(this::showNextPrompt);
             List<Map<String, Object>> transfers = new ArrayList<>(UiSupport.maps(state.get("transfers")));
+            for (Map<String, Object> transfer : transfers) {
+                String id = UiSupport.str(transfer, "id"), status = UiSupport.str(transfer, "status");
+                String previous = previousStatuses.put(id, status);
+                if (transferStateInitialized && "done".equals(status) && !"done".equals(previous)) celebrateTransfer();
+            }
+            transferStateInitialized = true;
             Collections.reverse(transfers);
             String next = transfers.stream().map(t -> UiSupport.str(t, "id")).reduce("", (a, b) -> a + ";" + b);
             String keep = selectedId();
             ids = next;
             table.getItems().setAll(transfers);
             if (keep != null) transfers.stream().filter(t -> keep.equals(UiSupport.str(t, "id"))).findFirst().ifPresent(table.getSelectionModel()::select);
+        }
+        private void celebrateTransfer() {
+            if (celebrationPrefs.getBoolean("transferSounds", true)) {
+                try { java.awt.Toolkit.getDefaultToolkit().beep(); } catch (Exception ignored) { }
+            }
+            if (celebrationPrefs.getBoolean("transferConfetti", true)) {
+                celebration.setVisible(true); celebration.setManaged(true); celebration.setOpacity(1);
+                javafx.animation.FadeTransition fade = new javafx.animation.FadeTransition(Duration.seconds(2.2), celebration);
+                fade.setFromValue(1); fade.setToValue(0);
+                fade.setOnFinished(event -> { celebration.setVisible(false); celebration.setManaged(false); celebration.setOpacity(1); });
+                fade.playFromStart();
+            }
         }
         private String selectedId() { Map<String, Object> m = table.getSelectionModel().getSelectedItem(); return m == null ? null : UiSupport.str(m, "id"); }
         /** Shows one incoming-transfer question at a time; never switches tabs. */
@@ -1551,6 +1575,8 @@ final class DesktopTabs {
         private final TextField folder = new TextField();
         private final CheckBox encryption = new CheckBox("Encrypt transfers (recommended)");
         private final CheckBox notifications = new CheckBox("Desktop notifications");
+        private final CheckBox transferSounds = new CheckBox("Play a sound when a transfer finishes");
+        private final CheckBox transferConfetti = new CheckBox("Show a small celebration when a transfer finishes");
         private final CheckBox keepRunning = new CheckBox("Keep running in the background when the window is closed");
         private final ComboBox<String> theme = new ComboBox<>();
         private final ColorPicker accent = new ColorPicker(javafx.scene.paint.Color.web("#168F83"));
@@ -1587,6 +1613,9 @@ final class DesktopTabs {
             form.addRow(2, new Label("Encryption"), encryption);
             form.addRow(3, new Label("Automatic acceptance"), muted("Configure this separately for each paired device in Devices → Device profile."));
             form.addRow(4, new Label("Notifications"), notifications);
+            transferSounds.setSelected(Preferences.userNodeForPackage(MainWindow.class).getBoolean("transferSounds", true));
+            transferConfetti.setSelected(Preferences.userNodeForPackage(MainWindow.class).getBoolean("transferConfetti", true));
+            form.addRow(14, new Label("Transfer celebrations"), new VBox(5, transferSounds, transferConfetti));
             speed.setPromptText("0 = unlimited"); speed.setPrefColumnCount(8);
             parallel.getItems().addAll(1, 2, 3, 4, 5, 6, 7, 8); parallel.setValue(2);
             form.addRow(5, new Label("Speed limit (MB/s)"), new HBox(10, speed, muted("What this PC sends and downloads. 0 = no limit.")));
@@ -1678,6 +1707,8 @@ final class DesktopTabs {
             win.applyTheme(win.stage().getScene(), choice, hex);
         }
         private void save() {
+            Preferences.userNodeForPackage(MainWindow.class).putBoolean("transferSounds", transferSounds.isSelected());
+            Preferences.userNodeForPackage(MainWindow.class).putBoolean("transferConfetti", transferConfetti.isSelected());
             if (state != null && UiSupport.bool((Map<String, Object>) state.get("self"), "encryption") && !encryption.isSelected()) {
                 if (!UiSupport.confirm(win.stage(), "Turn off encryption?", "Without encryption, anyone on your network could read files you send and receive. Turn it off anyway?")) { encryption.setSelected(true); return; }
             }
