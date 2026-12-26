@@ -36,7 +36,7 @@ jobs:
           sudo apt-get install -y clang cmake ninja-build pkg-config xvfb libstdc++-12-dev \
             libgtk-3-dev liblzma-dev libglib2.0-dev libx11-6 libxext6 \
             libxfixes3 libxdamage1 libxtst6 libxrandr2 libxcomposite1 \
-            libgbm1 libdrm2 libasound2-dev
+            libgbm1 libdrm2 libasound2-dev libsecret-1-dev libsecret-1-0
       - name: Compile Java desktop WebRTC integration harness
         run: |
           mvn --batch-mode --no-transfer-progress -f desktop/pom.xml \
