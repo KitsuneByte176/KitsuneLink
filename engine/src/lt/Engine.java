@@ -469,6 +469,8 @@ public final class Engine {
             session.ch.sendJson(Json.map("ok", true, "op", "diag.poked", "nonce", nonce));
         });
         registerOp("network.udpCandidate", (session, req) -> {
+            if (!session.ch.encrypted)
+                throw new IOException("UDP candidate exchange requires an encrypted LTF2 session");
             Object raw = req.get("candidate");
             if (!(raw instanceof Map<?, ?> supplied))
                 throw new IOException("Missing UDP candidate");
