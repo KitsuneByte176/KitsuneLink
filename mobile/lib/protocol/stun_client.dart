@@ -15,7 +15,6 @@ class StunEndpoint {
 /// for peer probing so the NAT mapping and advertised port stay consistent.
 abstract final class StunClient {
   static const int _magicCookie = 0x2112a442;
-  static const int _bindingRequest = 0x0001;
   static const int _bindingSuccess = 0x0101;
   static const int _xorMappedAddress = 0x0020;
 
