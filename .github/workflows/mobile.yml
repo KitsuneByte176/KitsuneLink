@@ -52,7 +52,7 @@ jobs:
         run: dart run flutter_launcher_icons
       - name: Format Dart sources
         working-directory: mobile
-        run: dart format lib test
+        run: dart format lib test integration_test test_driver
       - name: Analyze
         working-directory: mobile
         run: flutter analyze --no-fatal-infos
