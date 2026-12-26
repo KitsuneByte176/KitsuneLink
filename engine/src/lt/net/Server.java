@@ -127,6 +127,26 @@ public final class Server {
         handleTransport(transport);
     }
 
+    /**
+     * Starts the desktop as relay role 1 without blocking the UI/API caller.
+     * The normal SecureChannel and operation dispatcher are reused unchanged.
+     */
+    public void startRelayRoom(String relayHost, int relayPort, byte[] roomToken,
+                               javax.net.ssl.SSLSocketFactory socketFactory,
+                               int timeoutMillis) {
+        byte[] token = roomToken == null ? null : roomToken.clone();
+        if (token == null || token.length != 32) throw new IllegalArgumentException("Relay room token must be 32 bytes");
+        sessions.execute(() -> {
+            try {
+                handleRelayRoom(relayHost, relayPort, token, socketFactory, timeoutMillis);
+            } catch (IOException failure) {
+                Engine.log("Optional relay session could not be started: " + failure.getClass().getSimpleName());
+            } finally {
+                java.util.Arrays.fill(token, (byte) 0);
+            }
+        });
+    }
+
     private void handleTransport(PeerTransport transport, Socket acceptedSocket) {
         activeTransports.add(transport);
         String ip = transport.remoteAddress();
