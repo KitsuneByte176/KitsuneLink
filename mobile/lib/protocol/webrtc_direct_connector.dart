@@ -33,18 +33,20 @@ abstract final class WebRtcDirectConnector {
     Timer? keepaliveTimer;
     var channelOpened = false;
     try {
-      peer = await createPeerConnection({
+      final connection = await createPeerConnection({
         'sdpSemantics': 'unified-plan',
         'iceServers': [
           {'urls': 'stun:stun.l.google.com:19302'},
         ],
       });
-      channel = await peer.createDataChannel(
+      peer = connection;
+      final dataChannel = await connection.createDataChannel(
         _channelLabel,
         RTCDataChannelInit()..ordered = true,
       );
+      channel = dataChannel;
       final opened = Completer<void>();
-      channel.onDataChannelState = (state) {
+      dataChannel.onDataChannelState = (state) {
         if (state == RTCDataChannelState.RTCDataChannelOpen && !opened.isCompleted) {
           opened.complete();
         } else if (state == RTCDataChannelState.RTCDataChannelClosed &&
@@ -52,26 +54,26 @@ abstract final class WebRtcDirectConnector {
           opened.completeError(StateError('WebRTC data channel closed before opening'));
         };
       };
-      if (channel.state == RTCDataChannelState.RTCDataChannelOpen) {
+      if (dataChannel.state == RTCDataChannelState.RTCDataChannelOpen) {
         opened.complete();
       }
 
       onStatus?.call('Negotiating a direct WebRTC route…');
-      final offer = await peer.createOffer();
-      await peer.setLocalDescription(offer);
+      final offer = await connection.createOffer();
+      await connection.setLocalDescription(offer);
       final gathering = Completer<void>();
-      peer.onIceGatheringState = (state) {
+      connection.onIceGatheringState = (state) {
         if (state == RTCIceGatheringState.RTCIceGatheringStateComplete &&
             !gathering.isCompleted) {
           gathering.complete();
         }
       };
-      if (peer.iceGatheringState == RTCIceGatheringState.RTCIceGatheringStateComplete) {
+      if (connection.iceGatheringState == RTCIceGatheringState.RTCIceGatheringStateComplete) {
         gathering.complete();
       } else {
         await gathering.future.timeout(const Duration(seconds: 9));
       }
-      final localDescription = await peer.getLocalDescription();
+      final localDescription = await connection.getLocalDescription();
       final localSdp = localDescription?.sdp;
       if (localSdp == null || localSdp.isEmpty || localSdp.length > _maxSdpChars) {
         throw const FormatException('Invalid or oversized local WebRTC offer');
@@ -89,7 +91,7 @@ abstract final class WebRtcDirectConnector {
           (response['sdp'] as String).length > _maxSdpChars) {
         throw const FormatException('Desktop did not return a valid WebRTC answer');
       }
-      await peer.setRemoteDescription(
+      await connection.setRemoteDescription(
         RTCSessionDescription(response['sdp'] as String, 'answer'),
       );
 
@@ -97,11 +99,11 @@ abstract final class WebRtcDirectConnector {
       await opened.future.timeout(const Duration(seconds: 18));
       channelOpened = true;
       transport = WebRtcDataChannelLtf2Transport(
-        channel,
+        dataChannel,
         onClose: () async {
           keepaliveTimer?.cancel();
-          await peer?.close();
-          await peer?.dispose();
+          await connection.close();
+          await connection.dispose();
           await signalingSession.close();
         },
       );
@@ -141,11 +143,11 @@ abstract final class WebRtcDirectConnector {
         restartInProgress = true;
         try {
           onStatus?.call('Network changed; rebuilding the direct ICE path…');
-          await peer!.restartIce();
-          final restartOffer = await peer.createOffer();
-          await peer.setLocalDescription(restartOffer);
-          await _waitForIceGathering(peer);
-          final restartSdp = (await peer.getLocalDescription())?.sdp;
+          await connection.restartIce();
+          final restartOffer = await connection.createOffer();
+          await connection.setLocalDescription(restartOffer);
+          await _waitForIceGathering(connection);
+          final restartSdp = (await connection.getLocalDescription())?.sdp;
           if (restartSdp == null || restartSdp.isEmpty || restartSdp.length > _maxSdpChars) {
             throw const FormatException('Invalid ICE restart offer');
           }
@@ -158,7 +160,7 @@ abstract final class WebRtcDirectConnector {
               restartResponse['sdp'] is! String) {
             throw const FormatException('Desktop rejected the ICE restart');
           }
-          await peer.setRemoteDescription(
+          await connection.setRemoteDescription(
             RTCSessionDescription(restartResponse['sdp'] as String, 'answer'),
           );
           onStatus?.call('Direct WebRTC path recovered.');
@@ -169,7 +171,7 @@ abstract final class WebRtcDirectConnector {
         }
       }
 
-      peer.onIceConnectionState = (state) {
+      connection.onIceConnectionState = (state) {
         if (state == RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
             state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
           unawaited(restartIce());
