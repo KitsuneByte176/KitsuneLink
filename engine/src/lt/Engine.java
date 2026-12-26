@@ -491,7 +491,7 @@ public final class Engine {
                 // Join the relay as receiver before publishing the invitation. The relay
                 // is optional and self-hostable; no file bytes reach rendezvous.
                 server.startRelayRoom(relayHost, relayPort, token,
-                        javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 15_000);
+                        javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 300_000);
                 RendezvousClient.publishTls(rendezvousHost, rendezvousPort, token,
                         announcement.encode(), javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 10_000);
                 String invite = NetworkInvitation.encode(cfg.deviceId(),
