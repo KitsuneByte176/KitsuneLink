@@ -175,7 +175,15 @@ abstract final class Ltf2Client {
       }
       final permanentCode = confirmation['permanentCode'];
       if (permanentCode is String && permanentCode.isNotEmpty) {
+        // A one-time code is consumed by the desktop and replaced with its
+        // permanent credential. Persist only the credential returned inside
+        // the authenticated, encrypted session.
         await identityStore.savePeerCode(serverHello.id, permanentCode);
+      } else {
+        // Existing permanent-code pairings do not return the credential from
+        // the engine. Retain the code the user just proved, in OS secure storage,
+        // so subsequent connections do not require re-entry.
+        await identityStore.savePeerCode(serverHello.id, pairingCode);
       }
       return session;
     } catch (_) {
