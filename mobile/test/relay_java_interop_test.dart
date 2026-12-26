@@ -75,7 +75,7 @@ void main() {
           onProgress: (_, __) {},
         );
         expect(routeStatuses.any((status) => status.contains('trying the encrypted relay')), isTrue);
-        print('FLUTTER_INTEROP_OK');
+        stdout.writeln('FLUTTER_INTEROP_OK');
       } finally {
         await session?.close();
         await temp.delete(recursive: true);
