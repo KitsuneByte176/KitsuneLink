@@ -1,0 +1,90 @@
+name: Flutter-Java direct WebRTC interoperability
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  direct-webrtc-interop:
+    name: Real Flutter to Java LTF2 file transfer over WebRTC
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: desktop/pom.xml
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install native WebRTC and Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config xvfb \
+            libgtk-3-dev liblzma-dev libglib2.0-dev libx11-6 libxext6 \
+            libxfixes3 libxdamage1 libxtst6 libxrandr2 libxcomposite1 \
+            libgbm1 libdrm2 libasound2-dev
+      - name: Compile Java desktop WebRTC integration harness
+        run: |
+          mvn --batch-mode --no-transfer-progress -f desktop/pom.xml \
+            test-compile dependency:build-classpath \
+            -Dmdep.outputFile=desktop/target/test-classpath.txt \
+            -Dmdep.includeScope=test
+      - name: Start authenticated Java WebRTC desktop peer
+        run: |
+          mkdir -p build/webrtc-interop
+          java -cp "desktop/target/test-classes:desktop/target/classes:$(cat desktop/target/test-classpath.txt)" \
+            lt.net.WebRtcInteropServer 45571 ABCDE12345 build/webrtc-interop \
+            > build/webrtc-interop/server.log 2>&1 &
+          SERVER_PID=$!
+          echo "$SERVER_PID" > build/webrtc-interop/server.pid
+          for attempt in $(seq 1 60); do
+            if grep -q '^READY$' build/webrtc-interop/server.log; then exit 0; fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              cat build/webrtc-interop/server.log
+              exit 1
+            fi
+            sleep 1
+          done
+          cat build/webrtc-interop/server.log
+          exit 1
+      - name: Generate Linux Flutter runner
+        working-directory: mobile
+        run: flutter create . --platforms=linux --project-name kitsunelink_mobile
+      - name: Resolve Flutter packages
+        working-directory: mobile
+        run: flutter pub get
+      - name: Run real Flutter-to-Java direct LTF2 transfer
+        working-directory: mobile
+        env:
+          KITSUNELINK_WEBRTC_PORT: '45571'
+          KITSUNELINK_PAIRING_CODE: ABCDE12345
+          KITSUNELINK_WEBRTC_KEY_FILE: ${{ github.workspace }}/build/webrtc-interop/desktop-public-key.der
+        run: |
+          xvfb-run -a flutter drive \
+            --driver=test_driver/integration_test.dart \
+            --target=integration_test/webrtc_java_interop_test.dart \
+            -d linux
+      - name: Verify Java received the file over WebRTC
+        if: always()
+        run: |
+          if [ -f build/webrtc-interop/server.log ]; then
+            cat build/webrtc-interop/server.log
+            grep -q '^DESKTOP_WEBRTC_INTEROP_OK:' build/webrtc-interop/server.log
+          else
+            echo "Java WebRTC server log was not created"
+            exit 1
+          fi
