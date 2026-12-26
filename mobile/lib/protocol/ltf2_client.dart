@@ -99,7 +99,7 @@ abstract final class Ltf2Client {
   /// only when every direct TCP socket connection fails; authentication
   /// failures after a direct socket connects are never silently downgraded.
   static Future<Ltf2Session> connectDirectFirst({
-    required List<PeerCandidate> candidates,
+    required SignedPeerAnnouncement announcement,
     required String expectedPeerId,
     required String pairingCode,
     required MobileIdentity identity,
@@ -112,11 +112,14 @@ abstract final class Ltf2Client {
     void Function(String status)? onStatus,
     String deviceName = 'KitsuneLink Mobile',
   }) async {
-    if (candidates.isEmpty || candidates.length > SignedPeerAnnouncement.maxCandidates) {
-      throw ArgumentError('Provide 1..16 signed peer candidates');
-    }
     final now = DateTime.now().millisecondsSinceEpoch;
-    final usable = candidates.where((candidate) {
+    if (announcement.deviceId != expectedPeerId ||
+        announcement.expiresAtEpochMillis <= now ||
+        announcement.candidates.isEmpty ||
+        announcement.candidates.length > SignedPeerAnnouncement.maxCandidates) {
+      throw const FormatException('Signed peer announcement is invalid or expired');
+    }
+    final usable = announcement.candidates.where((candidate) {
       candidate.validate(now);
       return candidate.deviceId == expectedPeerId;
     }).toList()
