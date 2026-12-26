@@ -18,6 +18,6 @@ void main() {
     const invite = 'KLI1.eyJ2ZXJzaW9uIjoxLCJwZWVySWQiOiJraXRzdW5lLXZlY3Rvci1kZXZpY2UiLCJzaWduaW5nUHVibGljS2V5IjoiTUNvd0JRWURLMlZ3QXlFQWViVldMby9tVlBsQWVMRVM2S21McDVBZmhUcm1sYjdYNE9PUkM2MEVsbVE9IiwicmVuZGV6dm91c0hvc3QiOiJyZW5kZXp2b3VzLmV4YW1wbGUiLCJyZW5kZXp2b3VzUG9ydCI6NDU0NTgsInJlbGF5SG9zdCI6InJlbGF5LmV4YW1wbGUiLCJyZWxheVBvcnQiOjQ1NDU3LCJ0b2tlbiI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJleHBpcmVzQXQiOjE4MDAwMDAzMDAwMDB9';
     expect(() => NetworkInvitation.parse(invite, nowEpochMillis: 1800000300000), throwsFormatException);
     expect(() => NetworkInvitation.parse('not-an-invite'), throwsFormatException);
-    expect(() => NetworkInvitation.parse('KLI1.${'A' * 5000}), throwsFormatException);
+    expect(() => NetworkInvitation.parse('KLI1.${List<String>.filled(5000, 'A').join()}'), throwsFormatException);
   });
 }
