@@ -48,7 +48,9 @@ The current NET-4 code provides a bounded simultaneous UDP path probe for exchan
 
 ## NET-5 relay fallback status
 
-Relay fallback is not implemented yet. It must be an optional, self-hostable service that forwards opaque LTF2-encrypted bytes only, has bounded room lifetime/peer count/bandwidth, and never receives pairing secrets or file contents in plaintext. Direct connectivity must remain preferred. The relay deployment should be replaceable and should not be a mandatory paid KitsuneLink dependency. A relay transport cannot be marked complete until a two-client end-to-end transfer test passes.
+A first self-hostable relay foundation now exists: `RelayServer` accepts TLS connections, pairs two clients using a random 256-bit room capability and distinct roles, then forwards opaque bytes without parsing LTF2 or persisting payloads. The room table is capped at 128 rooms; each room is capped at 20 GiB and two hours, pairing waits at most 30 seconds, and idle sockets time out. `RelayPeerTransport` implements the Java `PeerTransport` boundary and preserves buffered bytes after the relay handshake. A loopback regression exercises bidirectional byte forwarding.
+
+This is not yet a complete user-facing fallback: the desktop accept/session flow and Flutter `Ltf2Session` do not yet create/join relay rooms, invitations do not yet provision relay capabilities, and a public-certificate TLS deployment plus Java↔Flutter relay interoperability test are still required. The relay server is an optional process, not a mandatory paid KitsuneLink dependency. Direct connectivity remains the preferred path. Do not describe NET-5 as complete until both desktop and mobile clients can establish a room and complete an authenticated LTF2 file transfer through it.
 
 ## NET-6 security implementation
 
