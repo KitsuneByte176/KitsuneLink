@@ -23,9 +23,22 @@ public record PeerCandidate(String deviceId, Kind kind, String address, int port
         if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid candidate port");
         if (expiresAtEpochMillis <= 0) throw new IllegalArgumentException("Invalid candidate expiry");
         try {
-            InetAddress parsed = InetAddress.getByName(address);
-            if (!parsed.getHostAddress().equalsIgnoreCase(address) && !address.contains(":"))
-                throw new IllegalArgumentException("Candidate address must be a numeric IP address");
+            if (address.indexOf(':') >= 0) {
+                if (!(InetAddress.getByName(address) instanceof java.net.Inet6Address))
+                    throw new IllegalArgumentException("Candidate address must be a numeric IPv6 address");
+            } else {
+                String[] octets = address.split("\\.", -1);
+                if (octets.length != 4) throw new IllegalArgumentException("Candidate address must be a numeric IP address");
+                byte[] raw = new byte[4];
+                for (int i = 0; i < 4; i++) {
+                    if (!octets[i].matches("[0-9]{1,3}")) throw new IllegalArgumentException("Candidate address must be a numeric IP address");
+                    int part = Integer.parseInt(octets[i]);
+                    if (part > 255) throw new IllegalArgumentException("Invalid IPv4 candidate address");
+                    raw[i] = (byte) part;
+                }
+                if (!InetAddress.getByAddress(raw).getHostAddress().equals(address))
+                    throw new IllegalArgumentException("Candidate IPv4 address is not canonical");
+            }
         } catch (UnknownHostException ex) {
             throw new IllegalArgumentException("Candidate address must be a numeric IP address", ex);
         }
