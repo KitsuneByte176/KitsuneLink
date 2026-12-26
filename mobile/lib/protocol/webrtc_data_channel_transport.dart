@@ -12,7 +12,7 @@ import 'ltf2_client.dart';
 /// SDP/ICE negotiation is deliberately owned by the caller. Construct this
 /// only for the authenticated "kitsunelink-ltf2" data channel.
 class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
-  WebRtcDataChannelLtf2Transport(this.channel) {
+  WebRtcDataChannelLtf2Transport(this.channel, {this.onClose}) {
     if (channel.label != 'kitsunelink-ltf2') {
       throw ArgumentError('Unexpected WebRTC data channel label');
     }
@@ -41,6 +41,7 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
   static const int _highWaterBytes = 1024 * 1024;
 
   final RTCDataChannel channel;
+  final Future<void> Function()? onClose;
   final StreamController<List<int>> _input = StreamController<List<int>>();
   Future<void> _sendTail = Future<void>.value();
   bool _closed = false;
@@ -82,6 +83,7 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
     _closed = true;
     _finishInput();
     await channel.close();
+    await onClose?.call();
   }
 
   @override
@@ -89,7 +91,7 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
     if (_closed) return;
     _closed = true;
     _finishInput();
-    unawaited(channel.close());
+    unawaited(channel.close().then((_) => onClose?.call()));
   }
 
   void _finishInput() {
