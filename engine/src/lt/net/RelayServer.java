@@ -117,14 +117,15 @@ public final class RelayServer implements AutoCloseable {
             roomKey = hex(MessageDigest.getInstance("SHA-256").digest(token));
             Arrays.fill(token, (byte) 0);
 
-            room = rooms.get(roomKey);
-            if (room == null) {
-                if (rooms.size() >= MAX_ROOMS) {
-                    output.writeByte(2); output.flush(); return;
+            synchronized (rooms) {
+                room = rooms.get(roomKey);
+                if (room == null) {
+                    if (rooms.size() >= MAX_ROOMS) {
+                        output.writeByte(2); output.flush(); return;
+                    }
+                    room = new Room(roomKey);
+                    rooms.put(roomKey, room);
                 }
-                Room candidate = new Room(roomKey);
-                Room existing = rooms.putIfAbsent(roomKey, candidate);
-                room = existing == null ? candidate : existing;
             }
             owner = room.attach(socket, role);
             if (!owner) {
@@ -193,7 +194,7 @@ public final class RelayServer implements AutoCloseable {
         synchronized (room) {
             if (room.closed) return;
             room.closed = true;
-            rooms.remove(room.key, room);
+            synchronized (rooms) { rooms.remove(room.key, room); }
             closeQuietly(room.first);
             closeQuietly(room.second);
             room.finished.countDown();
