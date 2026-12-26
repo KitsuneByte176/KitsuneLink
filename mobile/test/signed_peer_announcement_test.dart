@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsunelink_mobile/protocol/signed_peer_announcement.dart';
 import 'package:kitsunelink_mobile/protocol/ltf2_crypto.dart';
