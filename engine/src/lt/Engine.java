@@ -10,6 +10,8 @@ import lt.net.RendezvousClient;
 import lt.net.NetworkInvitation;
 import lt.net.StunCandidateGatherer;
 import lt.net.UdpPathProbe;
+import lt.net.PeerTransport;
+import lt.net.WebRtcAnswerSession;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -90,6 +92,8 @@ public final class Engine {
     private final List<Feature> features = new ArrayList<>();
     private final Map<String, Long> lastPokeAt = new ConcurrentHashMap<>();
     private final Map<String, Long> lastUdpCandidateProbeAt = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastWebRtcOfferAt = new ConcurrentHashMap<>();
+    private final Map<String, WebRtcAnswerSession> webRtcDirectSessions = new ConcurrentHashMap<>();
     private final Set<DatagramSocket> activeUdpCandidateProbes = ConcurrentHashMap.newKeySet();
     private Server server;
     private ApiServer api;
@@ -142,6 +146,21 @@ public final class Engine {
 
     public static void log(String msg) {
         System.err.println(LocalTime.now().truncatedTo(ChronoUnit.SECONDS) + "  " + msg);
+    }
+
+    /** Dispatches a newly opened, already negotiated WebRTC data channel into the normal LTF2 server. */
+    public void acceptWebRtcTransport(PeerTransport transport) throws IOException {
+        Server current = server;
+        if (current == null) {
+            transport.close();
+            throw new IOException("KitsuneLink server is not running");
+        }
+        try {
+            pool.execute(() -> current.handleTransport(transport));
+        } catch (RejectedExecutionException overloaded) {
+            transport.close();
+            throw new IOException("KitsuneLink session capacity is full", overloaded);
+        }
     }
 
     /** Tell the person something (if they have notifications on). Never blocks and never throws. */
@@ -215,6 +234,10 @@ public final class Engine {
     }
 
     public void stop() {
+        for (WebRtcAnswerSession direct : webRtcDirectSessions.values()) {
+            try { direct.close(); } catch (RuntimeException ignored) { }
+        }
+        webRtcDirectSessions.clear();
         // Stop accepting work before shutting down shared executors. The TCP server
         // closes tracked sockets so blocked handshakes and idle sessions are released.
         for (Feature f : features) {
@@ -467,6 +490,36 @@ public final class Engine {
             if (nonce.isBlank() || nonce.length() > 96) throw new IOException("Invalid poke nonce");
             notifyUser("KitsuneLink poke", session.ch.peerName + " sent you a friendly poke.", false);
             session.ch.sendJson(Json.map("ok", true, "op", "diag.poked", "nonce", nonce));
+        });
+        registerOp("network.webrtc.offer", (session, req) -> {
+            if (!session.ch.encrypted)
+                throw new IOException("WebRTC signaling requires an encrypted LTF2 session");
+            String sdp = Json.str(req, "sdp", "");
+            if (sdp.isBlank() || sdp.length() > WebRtcAnswerSession.MAX_SDP_CHARS)
+                throw new IOException("Invalid or oversized WebRTC offer");
+            long now = System.currentTimeMillis();
+            synchronized (lastWebRtcOfferAt) {
+                Long previous = lastWebRtcOfferAt.get(session.ch.peerId);
+                if (previous != null && now - previous < 15_000)
+                    throw new IOException("A WebRTC negotiation was recently attempted; wait before retrying");
+                if (!webRtcDirectSessions.containsKey(session.ch.peerId) && webRtcDirectSessions.size() >= 16)
+                    throw new IOException("Direct WebRTC session capacity is full");
+                lastWebRtcOfferAt.put(session.ch.peerId, now);
+                if (lastWebRtcOfferAt.size() > 1024) {
+                    long cutoff = now - 60_000;
+                    lastWebRtcOfferAt.entrySet().removeIf(entry -> entry.getValue() < cutoff);
+                }
+            }
+            WebRtcAnswerSession.Answered answered = WebRtcAnswerSession.answer(this, sdp);
+            WebRtcAnswerSession previous = webRtcDirectSessions.put(session.ch.peerId, answered.session());
+            if (previous != null) previous.close();
+            try {
+                session.ch.sendJson(Json.map("ok", true, "op", "network.webrtc.answer", "sdp", answered.sdp()));
+            } catch (IOException sendFailure) {
+                webRtcDirectSessions.remove(session.ch.peerId, answered.session());
+                answered.session().close();
+                throw sendFailure;
+            }
         });
         registerOp("network.udpCandidate", (session, req) -> {
             if (!session.ch.encrypted)
