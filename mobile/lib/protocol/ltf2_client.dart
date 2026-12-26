@@ -30,6 +30,27 @@ class Ltf2PeerIdentity {
   final String fingerprint;
 }
 
+/// Ordered byte-stream contract used by LTF2. Raw datagram transports must
+/// not implement this interface unless they first provide reliable ordering.
+abstract interface class Ltf2ByteTransport {
+  Stream<List<int>> get input;
+  void add(List<int> bytes);
+  Future<void> flush();
+  Future<void> close();
+  void abort();
+}
+
+/// Compatibility adapter for the existing TCP socket path.
+class SocketLtf2ByteTransport implements Ltf2ByteTransport {
+  SocketLtf2ByteTransport(this.socket);
+  final Socket socket;
+  @override Stream<List<int>> get input => socket;
+  @override void add(List<int> bytes) => transport.add(bytes);
+  @override Future<void> flush() => socket.flush();
+  @override Future<void> close() => socket.close();
+  @override void abort() => socket.destroy();
+}
+
 /// Client-side LTF2 handshake. A first-contact key is pinned only after the
 /// server proves possession by signing the authenticated transcript.
 abstract final class Ltf2Client {
@@ -51,7 +72,27 @@ abstract final class Ltf2Client {
       port,
       timeout: const Duration(seconds: 10),
     );
-    final reader = _SocketReader(socket);
+    return connectOverTransport(
+      transport: SocketLtf2ByteTransport(socket),
+      pairingCode: pairingCode,
+      identity: identity,
+      identityStore: identityStore,
+      approveFirstContact: approveFirstContact,
+      expectedPeerId: expectedPeerId,
+      deviceName: deviceName,
+    );
+  }
+
+  static Future<Ltf2Session> connectOverTransport({
+    required Ltf2ByteTransport transport,
+    required String pairingCode,
+    required MobileIdentity identity,
+    required SecureIdentityStore identityStore,
+    required FirstContactApproval approveFirstContact,
+    String? expectedPeerId,
+    String deviceName = 'KitsuneLink Mobile',
+  }) async {
+    final reader = _SocketReader(transport.input);
     try {
       final ephemeral = await Ltf2Crypto.createEphemeralX25519();
       final signingPair = await Ltf2Crypto.signingKeyPairFromSeed(identity.signingSeed);
@@ -68,8 +109,8 @@ abstract final class Ltf2Client {
         signingPublicKey: signingPublic,
       ));
       final clientRaw = Ltf2Wire.encodeRawMessage(clientHello);
-      socket.add(clientRaw);
-      await socket.flush();
+      transport.add(clientRaw);
+      await transport.flush();
 
       final serverRaw = await reader.readRaw(4096);
       final serverHello = Ltf2Wire.parseHello(serverRaw);
@@ -101,13 +142,13 @@ abstract final class Ltf2Client {
       final clientProof = await Ltf2Crypto.pairingProof(
         codeKey: codeKey, role: 'C', transcriptHash: transcriptHash,
       );
-      socket.add(Ltf2Wire.encodeRawMessage(clientProof));
+      transport.add(Ltf2Wire.encodeRawMessage(clientProof));
       final clientSignature = await Ltf2Crypto.signTranscript(
         seed: identity.signingSeed,
         transcript: transcriptHash,
       );
-      socket.add(Ltf2Wire.encodeRawMessage(clientSignature));
-      await socket.flush();
+      transport.add(Ltf2Wire.encodeRawMessage(clientSignature));
+      await transport.flush();
 
       final serverProof = await reader.readRaw(64);
       final expectedProof = await Ltf2Crypto.pairingProof(
@@ -152,7 +193,7 @@ abstract final class Ltf2Client {
       );
       // Mobile always requests encryption, so the negotiated session is encrypted.
       final session = Ltf2Session._(
-        socket: socket,
+        transport: transport,
         reader: reader,
         peer: Ltf2PeerIdentity(
           id: serverHello.id,
@@ -187,7 +228,7 @@ abstract final class Ltf2Client {
       }
       return session;
     } catch (_) {
-      socket.destroy();
+      transport.abort();
       rethrow;
     } finally {
       // Identity seeds are owned by SecureIdentityStore/UI and are not modified here.
@@ -234,17 +275,17 @@ class Ltf2Frame {
 /// engine JSON commands and data-transfer state machine above this boundary.
 class Ltf2Session {
   Ltf2Session._({
-    required Socket socket,
+    required Ltf2ByteTransport transport,
     required _SocketReader reader,
     required this.peer,
     required List<int> sendKey,
     required List<int> receiveKey,
-  }) : _socket = socket,
+  }) : _transport = transport,
        _reader = reader,
        _sendKey = Uint8List.fromList(sendKey),
        _receiveKey = Uint8List.fromList(receiveKey);
 
-  final Socket _socket;
+  final Ltf2ByteTransport _transport;
   final _SocketReader _reader;
   final Uint8List _sendKey, _receiveKey;
   final Ltf2PeerIdentity peer;
@@ -288,8 +329,8 @@ class Ltf2Session {
       final packet = Uint8List(4 + encrypted.length);
       ByteData.sublistView(packet).setUint32(0, encrypted.length, Endian.big);
       packet.setRange(4, packet.length, encrypted);
-      _socket.add(packet);
-      await _socket.flush();
+      _transport.add(packet);
+      await _transport.flush();
       _sendCounter++;
     });
   }
@@ -319,12 +360,12 @@ class Ltf2Session {
     _sendKey.fillRange(0, _sendKey.length, 0);
     _receiveKey.fillRange(0, _receiveKey.length, 0);
     await _reader.close();
-    _socket.destroy();
+    _transport.abort();
   }
 }
 
 class _SocketReader {
-  _SocketReader(Socket socket) : _iterator = StreamIterator<List<int>>(socket);
+  _SocketReader(Stream<List<int>> input) : _iterator = StreamIterator<List<int>>(input);
   final StreamIterator<List<int>> _iterator;
   final List<int> _buffer = [];
   bool _done = false;
