@@ -29,7 +29,7 @@ void main() {
       final statuses = <String>[];
       final temp = await Directory.systemTemp.createTemp('kitsunelink-webrtc-interop-');
       try {
-        signalingSession = await Ltf2Client.connect(
+        final controlSession = await Ltf2Client.connect(
           host: '127.0.0.1',
           port: port,
           pairingCode: pairingCode,
@@ -42,8 +42,9 @@ void main() {
             required fingerprint,
           }) async => true,
         );
+        signalingSession = controlSession;
         final directSession = await WebRtcDirectConnector.tryConnect(
-          signalingSession: signalingSession,
+          signalingSession: controlSession,
           pairingCode: pairingCode,
           identity: identity,
           identityStore: identityStore,
