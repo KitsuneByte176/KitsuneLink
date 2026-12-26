@@ -68,6 +68,7 @@ ARGS=(
 case "$TYPE" in
   deb)
     ARGS+=(--linux-package-name kitsunelink --linux-app-category Utility --linux-shortcut)
+    ARGS+=(--linux-package-deps "libx11-6,libxext6,libxfixes3,libxdamage1,libxtst6,libxrandr2,libxcomposite1,libglib2.0-0,libgbm1,libdrm2")
     ;;
   rpm)
     ARGS+=(--linux-package-name kitsunelink --linux-app-category Utility --linux-shortcut)
