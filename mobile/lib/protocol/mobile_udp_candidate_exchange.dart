@@ -51,10 +51,7 @@ abstract final class MobileUdpCandidateExchange {
       if (!StunClient.isPublicEndpoint(mapped.address)) return false;
 
       final now = DateTime.now().millisecondsSinceEpoch;
-      final expiry = [
-        invitation.expiresAtEpochMillis,
-        now + const Duration(minutes: 4).inMilliseconds,
-      ].reduce((a, b) => a < b ? a : b);
+      final expiry = now + const Duration(minutes: 4).inMilliseconds;
       final candidate = PeerCandidate(
         deviceId: identity.deviceId,
         kind: PeerCandidateKind.serverReflexive,
