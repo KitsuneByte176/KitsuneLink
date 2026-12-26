@@ -7,6 +7,7 @@ import javax.net.ssl.SSLServerSocketFactory;
 import java.io.*;
 import java.net.ServerSocket;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.Socket;
 import java.nio.file.Path;
 import java.nio.file.Files;
@@ -235,6 +236,9 @@ public final class RelayServer implements AutoCloseable {
         return out.toString();
     }
     private static void closeQuietly(Socket socket) {
+        if (socket != null) try { socket.close(); } catch (IOException ignored) { }
+    }
+    private static void closeQuietly(ServerSocket socket) {
         if (socket != null) try { socket.close(); } catch (IOException ignored) { }
     }
 
