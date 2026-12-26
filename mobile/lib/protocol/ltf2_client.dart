@@ -154,6 +154,7 @@ abstract final class Ltf2Client {
         identityStore: identityStore,
         approveFirstContact: approveFirstContact,
         expectedPeerId: expectedPeerId,
+        expectedPeerSigningKey: announcement.signingPublicKey,
         deviceName: deviceName,
       );
     }
@@ -169,6 +170,7 @@ abstract final class Ltf2Client {
         identityStore: identityStore,
         approveFirstContact: approveFirstContact,
         expectedPeerId: expectedPeerId,
+        expectedPeerSigningKey: announcement.signingPublicKey,
         deviceName: deviceName,
       );
     } catch (relayFailure) {
@@ -188,6 +190,7 @@ abstract final class Ltf2Client {
     required SecureIdentityStore identityStore,
     required FirstContactApproval approveFirstContact,
     String? expectedPeerId,
+    List<int>? expectedPeerSigningKey,
     String deviceName = 'KitsuneLink Mobile',
   }) async {
     if (relayHost.isEmpty || relayPort < 1 || relayPort > 65535 ||
@@ -217,6 +220,7 @@ abstract final class Ltf2Client {
         identityStore: identityStore,
         approveFirstContact: approveFirstContact,
         expectedPeerId: expectedPeerId,
+        expectedPeerSigningKey: expectedPeerSigningKey,
         deviceName: deviceName,
       );
     } catch (_) {
@@ -232,6 +236,7 @@ abstract final class Ltf2Client {
     required SecureIdentityStore identityStore,
     required FirstContactApproval approveFirstContact,
     String? expectedPeerId,
+    List<int>? expectedPeerSigningKey,
     String deviceName = 'KitsuneLink Mobile',
   }) {
     return _connectUsingReader(
@@ -242,6 +247,7 @@ abstract final class Ltf2Client {
       identityStore: identityStore,
       approveFirstContact: approveFirstContact,
       expectedPeerId: expectedPeerId,
+      expectedPeerSigningKey: expectedPeerSigningKey,
       deviceName: deviceName,
     );
   }
@@ -254,6 +260,7 @@ abstract final class Ltf2Client {
     required SecureIdentityStore identityStore,
     required FirstContactApproval approveFirstContact,
     String? expectedPeerId,
+    List<int>? expectedPeerSigningKey,
     String deviceName = 'KitsuneLink Mobile',
   }) async {
     try {
@@ -280,6 +287,12 @@ abstract final class Ltf2Client {
       if (expectedPeerId != null && expectedPeerId != serverHello.id) {
         throw const Ltf2AuthenticationException(
           'The address now belongs to a different KitsuneLink device.',
+        );
+      }
+      if (expectedPeerSigningKey != null &&
+          !_constantTimeEquals(expectedPeerSigningKey, serverHello.signingPublicKey)) {
+        throw const Ltf2AuthenticationException(
+          'The desktop signing key does not match the signed invitation.',
         );
       }
       final pinned = await identityStore.readPeerPin(serverHello.id);
