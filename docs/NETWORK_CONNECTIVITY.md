@@ -14,13 +14,13 @@
 
 Raw UDP is **not** a `PeerTransport`: UDP datagrams can be lost, duplicated and reordered. A future direct transport must use a reliable stream technology (for example an ICE-negotiated WebRTC DataChannel configured for ordered reliable delivery, or another reviewed equivalent) before LTF2 frames can run over it.
 
-The existing Socket overloads remain available. The transport overloads are additive; no LTF2 message, cryptographic handshake, frame format, API or persisted settings are changed.
+The existing Socket overloads remain available. Java `Server.handleTransport` now routes accepted reliable streams through the same authenticated session dispatcher. Flutter has the matching `Ltf2ByteTransport` boundary, a TCP adapter, and `Ltf2Client.connectOverTransport`; no LTF2 message, cryptographic handshake, frame format, API or persisted settings are changed.
 
 ## Discovery and signalling (NET-2)
 
 LAN UDP broadcast remains independent and continues to work without internet access. Internet discovery will exchange only short-lived device rendezvous metadata and connection candidates. Device IDs and advertised endpoints are not authentication. Before a connection is trusted, the existing LTF2 pairing proof, persistent device signing key and peer-key pinning must succeed.
 
-The initial design must support manual invitation exchange so a central directory is not mandatory. Any optional signalling service must be replaceable and must not receive file payloads or private keys.
+An optional self-hostable TLS rendezvous service is now implemented. A random 256-bit invitation token scopes a room; the service stores at most two signed announcement envelopes in memory for five minutes (10,000-room cap) and returns them to either peer. It does not store files or private keys. Java and Flutter clients can publish/fetch envelopes; Java regression coverage checks two-peer exchange, room isolation, signature verification and room capacity. This is a replaceable optional service, not a mandatory paid KitsuneLink dependency. It is not yet wired into the device list or automatic candidate selection.
 
 ## STUN and NAT discovery (NET-3)
 
@@ -48,13 +48,13 @@ The current NET-4 code provides a bounded simultaneous UDP path probe for exchan
 
 ## NET-5 relay fallback status
 
-A first self-hostable relay foundation now exists: `RelayServer` accepts TLS connections, pairs two clients using a random 256-bit room capability and distinct roles, then forwards opaque bytes without parsing LTF2 or persisting payloads. The room table is capped at 128 rooms; each room is capped at 20 GiB and two hours, pairing waits at most 30 seconds, and idle sockets time out. `RelayPeerTransport` implements the Java `PeerTransport` boundary and preserves buffered bytes after the relay handshake. A loopback regression exercises bidirectional byte forwarding.
+A self-hostable TLS relay now exists. `RelayServer` pairs two clients using a random 256-bit room capability and distinct roles, then forwards opaque bytes without parsing LTF2 or persisting payloads. It caps rooms at 128, bytes per room at 20 GiB, room age at two hours, pairing wait at 30 seconds and idle time at 120 seconds. `RelayPeerTransport` implements Java `PeerTransport`; `Server.handleRelayRoom` provides the desktop receiving-side entry point. Flutter has `Ltf2ByteTransport` and `Ltf2Client.connectRelay` for the initiating side. Regressions exercise bidirectional forwarding and an encrypted Java `SecureChannel` handshake over the relay.
 
-This is not yet a complete user-facing fallback: the desktop accept/session flow and Flutter `Ltf2Session` do not yet create/join relay rooms, invitations do not yet provision relay capabilities, and a public-certificate TLS deployment plus Java↔Flutter relay interoperability test are still required. The relay server is an optional process, not a mandatory paid KitsuneLink dependency. Direct connectivity remains the preferred path. Do not describe NET-5 as complete until both desktop and mobile clients can establish a room and complete an authenticated LTF2 file transfer through it.
+NET-5 is still not release-complete: no app UI or invitation flow provisions the token, no automatic direct-first/relay-fallback orchestration is connected to the device list, and Java↔Flutter file transfer over the relay has not been proven. A public-certificate TLS deployment is also still required. The relay is an optional self-hosted process, not a mandatory paid KitsuneLink dependency. Do not claim cross-network transfer is ready until the actual desktop and mobile apps complete a file transfer through it.
 
 ## NET-6 security implementation
 
-Java and Flutter now have matching signed-announcement formats. The signed canonical payload binds the device ID, validity window, 128-bit nonce, candidate list and Ed25519 public key. Verification requires the expected device ID and the previously pinned public key. Both clients include bounded in-memory replay guards. The Java and Flutter regression suites cover signature tampering, identity/key substitution, expiry and replay. The announcement is only a signed rendezvous hint: it does not itself authorize a transfer; the normal encrypted LTF2 pairing handshake remains mandatory.
+Java and Flutter now have matching signed-announcement formats. The signed canonical payload binds the device ID, validity window, 128-bit nonce, candidate list and Ed25519 public key. Verification requires the expected device ID and the previously pinned public key. Both clients include bounded in-memory replay guards. Java and Flutter have rendezvous clients; Flutter's `fetchVerified` accepts only the expected peer ID and previously pinned Ed25519 key before exposing candidates. Java regression coverage publishes and retrieves two announcements, verifies signatures, rejects a third room member and checks invitation-token isolation. The announcement is only a signed rendezvous hint: it does not itself authorize a transfer; the normal encrypted LTF2 pairing handshake remains mandatory. Remaining work is wiring verified candidates into the connection state machine, handling first-contact invitation trust, refreshing announcements after network changes, and cross-language integration testing.
 
 ## Release gates
 
