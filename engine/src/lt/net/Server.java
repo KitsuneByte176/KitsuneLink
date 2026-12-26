@@ -128,6 +128,9 @@ public final class Server {
         try {
             socket.connect(new InetSocketAddress(relayHost, relayPort), timeoutMillis);
             socket.setSoTimeout(timeoutMillis);
+            javax.net.ssl.SSLParameters tlsParameters = socket.getSSLParameters();
+            tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
+            socket.setSSLParameters(tlsParameters);
             socket.setEnabledProtocols(java.util.Arrays.stream(socket.getSupportedProtocols())
                     .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
             socket.startHandshake();
