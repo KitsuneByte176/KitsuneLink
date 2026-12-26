@@ -525,6 +525,7 @@ public final class Engine {
                         }
                     });
             DirectTransportProvider.Session previous = webRtcDirectSessions.put(session.ch.peerId, answered);
+            answered.onClosed(() -> webRtcDirectSessions.remove(session.ch.peerId, answered));
             if (previous != null) previous.close();
             try {
                 session.ch.sendJson(Json.map("ok", true, "op", "network.webrtc.answer", "sdp", answered.answerSdp()));
