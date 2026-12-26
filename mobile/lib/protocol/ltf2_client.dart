@@ -656,7 +656,9 @@ class _SocketReader {
         rethrow;
       }
     }
-    if (_buffer.length < count) throw const SocketException('Unexpected end of LTF2 stream');
+    if (_buffer.length < count) {
+      throw const Ltf2TransportException(SocketException('Unexpected end of LTF2 stream'));
+    }
     final result = _buffer.sublist(0, count);
     _buffer.removeRange(0, count);
     return result;
