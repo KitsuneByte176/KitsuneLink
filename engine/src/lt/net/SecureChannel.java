@@ -63,7 +63,7 @@ public final class SecureChannel implements Closeable {
         public ProbeClosed() { super("probe"); }
     }
 
-    private final Socket sock;
+    private final PeerTransport transport;
     private final DataInputStream in;
     private final DataOutputStream out;
     public final String peerId, peerName;
@@ -74,10 +74,10 @@ public final class SecureChannel implements Closeable {
     private long sendCtr, recvCtr;
     private final Object sendLock = new Object();
 
-    private SecureChannel(Socket sock, DataInputStream in, DataOutputStream out, String peerId, String peerName,
+    private SecureChannel(PeerTransport transport, DataInputStream in, DataOutputStream out, String peerId, String peerName,
                           boolean encrypted, byte[] sendKey, byte[] recvKey, byte[] peerSigningKey,
                           boolean authenticatedWithOneTimeCode) {
-        this.sock = sock;
+        this.transport = transport;
         this.in = in;
         this.out = out;
         this.peerId = peerId;
@@ -98,10 +98,14 @@ public final class SecureChannel implements Closeable {
     }
 
     public static SecureChannel client(Socket s, Identity me, String code, boolean wantEnc, String expectPeerId) throws IOException {
+        return client(new SocketPeerTransport(s), me, code, wantEnc, expectPeerId);
+    }
+
+    public static SecureChannel client(PeerTransport transport, Identity me, String code, boolean wantEnc, String expectPeerId) throws IOException {
         try {
-            s.setSoTimeout(15_000);
-            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
-            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
+            transport.setReadTimeout(15_000);
+            DataInputStream in = new DataInputStream(new BufferedInputStream(transport.input(), 1 << 16));
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(transport.output(), 1 << 16));
             KeyPair kp = newKeyPair();
             byte[] myRaw = encodeHello(me, randomBytes(16), kp.getPublic().getEncoded(), wantEnc);
             writeRaw(out, myRaw);
@@ -128,23 +132,32 @@ public final class SecureChannel implements Closeable {
             boolean enc = wantEnc || th.enc;
             byte[] c2s = hmac(codeKey, concat(z, transcript, "c2s".getBytes(StandardCharsets.US_ASCII)));
             byte[] s2c = hmac(codeKey, concat(z, transcript, "s2c".getBytes(StandardCharsets.US_ASCII)));
-            s.setSoTimeout(60_000);
-            return new SecureChannel(s, in, out, th.id, th.name, enc, c2s, s2c, th.signingPub, false);
+            transport.setReadTimeout(60_000);
+            return new SecureChannel(transport, in, out, th.id, th.name, enc, c2s, s2c, th.signingPub, false);
         } catch (GeneralSecurityException e) {
             throw new IOException("Security error: " + e.getMessage(), e);
         }
     }
 
     public static SecureChannel server(Socket s, Identity me, String code, boolean wantEnc) throws IOException {
-        return server(s, me, code, null, wantEnc);
+        return server(new SocketPeerTransport(s), me, code, null, wantEnc);
     }
 
     /** Backward-compatible handshake that may also accept a temporary one-time code. */
     public static SecureChannel server(Socket s, Identity me, String code, String oneTimeCode, boolean wantEnc) throws IOException {
+        return server(new SocketPeerTransport(s), me, code, oneTimeCode, wantEnc);
+    }
+
+    public static SecureChannel server(PeerTransport transport, Identity me, String code, boolean wantEnc) throws IOException {
+        return server(transport, me, code, null, wantEnc);
+    }
+
+    /** Transport-neutral handshake that may also accept a temporary one-time code. */
+    public static SecureChannel server(PeerTransport transport, Identity me, String code, String oneTimeCode, boolean wantEnc) throws IOException {
         try {
-            s.setSoTimeout(15_000);
-            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
-            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
+            transport.setReadTimeout(15_000);
+            DataInputStream in = new DataInputStream(new BufferedInputStream(transport.input(), 1 << 16));
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(transport.output(), 1 << 16));
             byte[] theirRaw = readRaw(in, 4096);
             Hello th = parseHello(theirRaw);
             KeyPair kp = newKeyPair();
@@ -164,7 +177,7 @@ public final class SecureChannel implements Closeable {
             boolean oneTimeMatches = oneTimeKey != null
                     && MessageDigest.isEqual(proof, hmac(oneTimeKey, concat(new byte[]{'C'}, transcript)));
             if (!primaryMatches && !oneTimeMatches)
-                throw new AuthException("Wrong pairing code from " + s.getInetAddress().getHostAddress());
+                throw new AuthException("Wrong pairing code from " + transport.remoteAddress());
             boolean usedOneTimeCode = !primaryMatches && oneTimeMatches;
             if (usedOneTimeCode) codeKey = oneTimeKey;
             byte[] clientSignature = readRaw(in, 256);
@@ -176,8 +189,8 @@ public final class SecureChannel implements Closeable {
             boolean enc = wantEnc || th.enc;
             byte[] c2s = hmac(codeKey, concat(z, transcript, "c2s".getBytes(StandardCharsets.US_ASCII)));
             byte[] s2c = hmac(codeKey, concat(z, transcript, "s2c".getBytes(StandardCharsets.US_ASCII)));
-            s.setSoTimeout(60_000);
-            return new SecureChannel(s, in, out, th.id, th.name, enc, s2c, c2s, th.signingPub, usedOneTimeCode);
+            transport.setReadTimeout(60_000);
+            return new SecureChannel(transport, in, out, th.id, th.name, enc, s2c, c2s, th.signingPub, usedOneTimeCode);
         } catch (GeneralSecurityException e) {
             throw new IOException("Security error: " + e.getMessage(), e);
         }
@@ -185,10 +198,14 @@ public final class SecureChannel implements Closeable {
 
     /** Connect, learn the other device's id and name, and stop. Needs no pairing code. */
     public static Identity probe(Socket s, Identity me) throws IOException {
+        return probe(new SocketPeerTransport(s), me);
+    }
+
+    public static Identity probe(PeerTransport transport, Identity me) throws IOException {
         try {
-            s.setSoTimeout(5_000);
-            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 4096));
-            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 4096));
+            transport.setReadTimeout(5_000);
+            DataInputStream in = new DataInputStream(new BufferedInputStream(transport.input(), 4096));
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(transport.output(), 4096));
             KeyPair kp = newKeyPair();
             writeRaw(out, encodeHello(me, randomBytes(16), kp.getPublic().getEncoded(), false));
             Hello th = parseHello(readRaw(in, 4096));
@@ -400,12 +417,12 @@ public final class SecureChannel implements Closeable {
 
     public boolean authenticatedWithOneTimeCode() { return authenticatedWithOneTimeCode; }
 
-    public void setReadTimeout(int ms) throws IOException { sock.setSoTimeout(ms); }
+    public void setReadTimeout(int ms) throws IOException { transport.setReadTimeout(ms); }
 
-    public String remoteIp() { return sock.getInetAddress().getHostAddress(); }
+    public String remoteIp() { return transport.remoteAddress(); }
 
     @Override
     public void close() {
-        try { sock.close(); } catch (IOException ignored) { }
+        try { transport.close(); } catch (IOException ignored) { }
     }
 }
