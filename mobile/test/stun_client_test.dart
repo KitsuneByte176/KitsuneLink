@@ -25,7 +25,8 @@ void main() {
   test('rejects mismatched transaction IDs and truncated attributes', () {
     final tx = List<int>.generate(12, (i) => i + 1);
     final packet = _response(tx, InternetAddress('198.51.100.5'));
-    final wrong = [...tx]..[0] ^= 0xff;
+    final wrong = [...tx];
+    wrong[0] ^= 0xff;
     expect(() => StunClient.parseResponse(packet, wrong), throwsFormatException);
     expect(() => StunClient.parseResponse(packet.sublist(0, packet.length - 1), tx),
         throwsFormatException);
