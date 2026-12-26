@@ -4,6 +4,10 @@ import com.sun.net.httpserver.HttpExchange;
 import lt.api.ApiServer;
 import lt.net.SecureChannel;
 import lt.net.Server;
+import lt.net.PeerCandidate;
+import lt.net.SignedPeerAnnouncement;
+import lt.net.RendezvousClient;
+import lt.net.NetworkInvitation;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -215,6 +219,28 @@ public final class Engine {
         if (api != null) api.stop();
         scheduler.shutdownNow();
         pool.shutdownNow();
+    }
+
+    private static List<PeerCandidate> localNetworkCandidates(String deviceId, int port, long expiry)
+            throws IOException {
+        List<PeerCandidate> candidates = new ArrayList<>();
+        Enumeration<java.net.NetworkInterface> interfaces = java.net.NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements() && candidates.size() < SignedPeerAnnouncement.MAX_CANDIDATES) {
+            java.net.NetworkInterface network = interfaces.nextElement();
+            try { if (!network.isUp() || network.isLoopback()) continue; }
+            catch (java.net.SocketException ignored) { continue; }
+            Enumeration<InetAddress> addresses = network.getInetAddresses();
+            while (addresses.hasMoreElements() && candidates.size() < SignedPeerAnnouncement.MAX_CANDIDATES) {
+                InetAddress address = addresses.nextElement();
+                if (address.isLoopbackAddress() || address.isLinkLocalAddress() || address.isMulticastAddress()) continue;
+                candidates.add(new PeerCandidate(deviceId, PeerCandidate.Kind.HOST,
+                        address.getHostAddress().split("%", 2)[0], port, expiry));
+            }
+        }
+        if (candidates.isEmpty()) {
+            candidates.add(new PeerCandidate(deviceId, PeerCandidate.Kind.HOST, "127.0.0.1", port, expiry));
+        }
+        return List.copyOf(candidates);
     }
 
     private void refreshManualPeers() {
@@ -443,6 +469,43 @@ public final class Engine {
                 received += frame.body().length;
             }
             session.ch.sendJson(Json.map("ok", true, "op", "diag.speed.done", "bytes", received));
+        });
+        registerRoute("POST", "/api/network/invitation/create", r -> {
+            if (server == null) throw new ApiError(503, "Network server is not running");
+            String rendezvousHost = Json.str(r.body, "rendezvousHost", "").trim();
+            String relayHost = Json.str(r.body, "relayHost", "").trim();
+            int rendezvousPort = (int) Json.num(r.body, "rendezvousPort", 45458);
+            int relayPort = (int) Json.num(r.body, "relayPort", 45457);
+            if (rendezvousHost.isBlank() || rendezvousHost.length() > 253 ||
+                    relayHost.isBlank() || relayHost.length() > 253 ||
+                    rendezvousPort < 1 || rendezvousPort > 65535 ||
+                    relayPort < 1 || relayPort > 65535)
+                throw new ApiError(400, "Enter valid public rendezvous and relay hostnames and ports");
+            byte[] token = new byte[32];
+            new SecureRandom().nextBytes(token);
+            long now = System.currentTimeMillis();
+            long invitationExpiry = now + 5 * 60 * 1000L;
+            try {
+                List<PeerCandidate> candidates = localNetworkCandidates(cfg.deviceId(), tcpPort, now + 4 * 60 * 1000L);
+                SignedPeerAnnouncement announcement = SignedPeerAnnouncement.create(identity(), candidates, now);
+                // Join the relay as receiver before publishing the invitation. The relay
+                // is optional and self-hostable; no file bytes reach rendezvous.
+                server.startRelayRoom(relayHost, relayPort, token,
+                        javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 15_000);
+                RendezvousClient.publishTls(rendezvousHost, rendezvousPort, token,
+                        announcement.encode(), javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 10_000);
+                String invite = NetworkInvitation.encode(cfg.deviceId(),
+                        cfg.deviceKeyPair().getPublic().getEncoded(), rendezvousHost, rendezvousPort,
+                        relayHost, relayPort, token, invitationExpiry);
+                return Json.map("ok", true, "invitation", invite, "expiresAt", invitationExpiry,
+                        "relay", relayHost + ":" + relayPort,
+                        "rendezvous", rendezvousHost + ":" + rendezvousPort,
+                        "candidateCount", candidates.size());
+            } catch (Exception failure) {
+                throw new ApiError(502, "Could not create network invitation: " + failure.getMessage());
+            } finally {
+                Arrays.fill(token, (byte) 0);
+            }
         });
         registerRoute("POST", "/api/network/poke", r -> {
             String peerId = Json.str(r.body, "peerId", "");
