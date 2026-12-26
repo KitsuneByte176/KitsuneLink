@@ -3,6 +3,11 @@ package lt.net;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.security.KeyStore;
+import java.security.SecureRandom;
+import javax.net.ssl.TrustManagerFactory;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
@@ -28,8 +33,21 @@ public final class RelayInteropServer {
         if (token.length != 32 || pairingCode.length() != 10) throw new IllegalArgumentException("Invalid test credentials");
 
         SSLContext context;
-        try { context = RelayServer.serverContext(Path.of(args[1]), password); }
-        finally { java.util.Arrays.fill(password, '\0'); }
+        SSLContext clientContext;
+        try {
+            context = RelayServer.serverContext(Path.of(args[1]), password);
+            KeyStore trustStore = KeyStore.getInstance("PKCS12");
+            try (InputStream in = Files.newInputStream(Path.of(args[1]))) {
+                trustStore.load(in, password);
+            }
+            TrustManagerFactory trust = TrustManagerFactory.getInstance(
+                    TrustManagerFactory.getDefaultAlgorithm());
+            trust.init(trustStore);
+            clientContext = SSLContext.getInstance("TLS");
+            clientContext.init(null, trust.getTrustManagers(), new SecureRandom());
+        } finally {
+            java.util.Arrays.fill(password, '\0');
+        }
 
         SSLServerSocket listener = (SSLServerSocket) context.getServerSocketFactory().createServerSocket();
         listener.setReuseAddress(true);
@@ -56,7 +74,7 @@ public final class RelayInteropServer {
 
     private static void serveDesktopPeer(int port, byte[] token, String code, SSLContext context) {
         try (PeerTransport transport = RelayPeerTransport.connectTls(
-                    "127.0.0.1", port, token, 1, context.getSocketFactory(), 300_000);
+                    "127.0.0.1", port, token, 1, clientContext.getSocketFactory(), 300_000);
              SecureChannel channel = SecureChannel.server(
                     transport, new SecureChannel.Identity(
                             "desktop-interop", "KitsuneLink Java CI desktop",
