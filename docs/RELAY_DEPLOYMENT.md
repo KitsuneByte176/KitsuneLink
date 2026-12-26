@@ -26,7 +26,7 @@ keytool -genkeypair -alias kitsunelink-relay -keyalg RSA -keysize 3072 \
 ## Run
 
 ```bash
-java -cp build/relay lt.net.RelayServer relay.p12 'CHANGE-THIS-KEYSTORE-PASSWORD' 45457
+KITSUNELINK_RELAY_KEYSTORE_PASSWORD='CHANGE-THIS-KEYSTORE-PASSWORD' \\\njava -cp build/relay lt.net.RelayServer relay.p12 45457
 ```
 
 Expose only the configured TLS port through the host firewall. Do not expose the keystore or its password. Use a process supervisor and keep the JRE patched. The server currently has in-memory rooms only; restart drops all active rooms.
