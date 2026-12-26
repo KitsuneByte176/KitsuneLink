@@ -237,9 +237,8 @@ public final class Engine {
      * The envelope is self-signed but not yet trusted: it is used only for a
      * bounded probe to a public server-reflexive address, never for LTF2.
      */
-    private void awaitMobileUdpCandidate(String host, int port, byte[] roomToken,
+    private void awaitMobileUdpCandidate(String host, int port, byte[] token,
                                          DatagramSocket socket, long expiresAt) {
-        byte[] token = roomToken.clone();
         try {
             while (!socket.isClosed() && System.currentTimeMillis() < expiresAt) {
                 List<byte[]> envelopes;
@@ -587,8 +586,9 @@ public final class Engine {
                     invitationStunSocket = nextSocket;
                     stunResult = null; // Engine owns the socket until invitation expiry/shutdown.
                     if (previousSocket != null) previousSocket.close();
+                    byte[] exchangeToken = token.clone();
                     Thread candidateExchange = new Thread(() ->
-                            awaitMobileUdpCandidate(rendezvousHost, rendezvousPort, token,
+                            awaitMobileUdpCandidate(rendezvousHost, rendezvousPort, exchangeToken,
                                     nextSocket, now + 4 * 60 * 1000L),
                             "kitsunelink-mobile-udp-candidate");
                     candidateExchange.setDaemon(true);
