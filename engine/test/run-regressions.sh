@@ -37,7 +37,8 @@ for test in \
   lt.ContextMenuRegression \
   lt.features.PhoneFeatureRegression \
   lt.features.SyncEndToEndRegression \
-  lt.net.SecureChannelOneTimePairingRegression; do
+  lt.net.SecureChannelOneTimePairingRegression \
+  lt.net.StunClientRegression; do
   echo "==> $test"
   java -cp "$OUT" "$test"
 done
