@@ -5,6 +5,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kitsunelink_mobile/protocol/stun_client.dart';
 
 void main() {
+  test('only public STUN mappings may be advertised as internet candidates', () {
+    expect(StunClient.isPublicEndpoint(InternetAddress('1.1.1.1')), isTrue);
+    for (final address in [
+      '10.0.0.1', '172.16.0.1', '192.168.1.1', '100.64.0.1',
+      '127.0.0.1', '169.254.1.1', '224.0.0.1', '0.0.0.0',
+    ]) {
+      expect(StunClient.isPublicEndpoint(InternetAddress(address)), isFalse,
+          reason: '$address must not be advertised');
+    }
+  });
+
   test('decodes RFC 5389 IPv4 XOR-MAPPED-ADDRESS', () {
     final tx = List<int>.generate(12, (i) => i + 1);
     final packet = _response(tx, InternetAddress('203.0.113.7'));
