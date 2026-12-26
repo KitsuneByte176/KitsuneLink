@@ -138,14 +138,15 @@ jobs:
           changed = []
           for gradle in candidates:
               source = gradle.read_text()
-              updated = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', source)
-              if updated == source:
-                  updated = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
-              if updated != source:
+              pattern = r'(?m)^(\\s*compileSdk(?:Version)?\\s*(?:=\\s*)?)(?:flutter\\.compileSdkVersion|[0-9]+)(\\s*)$'
+              updated, count = re.subn(pattern, r'\\g<1>36\\g<2>', source)
+              if count:
                   gradle.write_text(updated)
                   changed.append(str(gradle))
+              else:
+                  print(f'No supported compileSdk declaration found in {gradle}')
           if not changed:
-              raise SystemExit('Found file_picker but could not update its compileSdk setting')
+              raise SystemExit('Could not locate a supported compileSdk declaration in file_picker Gradle files')
           print('Updated file_picker compileSdk to API 36:', ', '.join(changed))
           PY
       - name: Apply Android launcher icon
