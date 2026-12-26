@@ -102,21 +102,23 @@ abstract final class RendezvousClient {
     );
     final verified = <SignedPeerAnnouncement>[];
     for (final bytes in raw) {
+      SignedPeerAnnouncement? announcement;
       try {
-        final announcement = await SignedPeerAnnouncement.decodeAndVerify(
+        announcement = await SignedPeerAnnouncement.decodeAndVerify(
           encoded: bytes,
           expectedDeviceId: expectedPeerId,
           pinnedSigningPublicKey: pinnedSigningPublicKey,
           nowEpochMillis: nowEpochMillis,
         );
-        if (!replayGuard.accept(announcement, nowEpochMillis)) {
-          throw const FormatException('Rendezvous announcement replay detected');
-        }
-        verified.add(announcement);
       } on FormatException {
         // The room also contains our own announcement and may contain invalid
         // data. Only the expected peer's correctly pinned signature is used.
+        continue;
       }
+      if (!replayGuard.accept(announcement, nowEpochMillis)) {
+        throw const FormatException('Rendezvous announcement replay detected');
+      }
+      verified.add(announcement);
     }
     return List.unmodifiable(verified);
   }
