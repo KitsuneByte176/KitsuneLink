@@ -11,6 +11,7 @@ import 'ltf2.dart';
 import 'ltf2_crypto.dart';
 import 'ltf2_wire.dart';
 import 'signed_peer_announcement.dart';
+import 'udp_path_probe.dart';
 
 typedef FirstContactApproval = Future<bool> Function({
   required String peerId,
@@ -121,10 +122,39 @@ abstract final class Ltf2Client {
     return List.unmodifiable(selected);
   }
 
-  /// Tries signed, unexpired direct TCP candidates first. STUN UDP candidates
-  /// are deliberately excluded until a UDP connectivity-check transport exists.
-  /// Relay is attempted only when every direct TCP socket connection fails;
-  /// authentication failures after a direct socket connects are never silently downgraded.
+  /// Sends a bounded UDP reachability check to the peer's signed STUN mapping.
+  /// This is diagnostic only: it does not establish a bidirectional ICE path
+  /// or provide a reliable stream for LTF2 file data.
+  static Future<bool> probeServerReflexiveCandidate(
+    PeerCandidate candidate, {
+    Duration timeout = const Duration(milliseconds: 1200),
+  }) async {
+    if (candidate.kind != PeerCandidateKind.serverReflexive) return false;
+    final address = InternetAddress.tryParse(candidate.address);
+    if (address == null || candidate.port < 1 || candidate.port > 65535) {
+      throw const FormatException('Invalid server-reflexive UDP candidate');
+    }
+    final bindAddress = address.type == InternetAddressType.IPv6
+        ? InternetAddress.anyIPv6
+        : InternetAddress.anyIPv4;
+    RawDatagramSocket? socket;
+    try {
+      socket = await RawDatagramSocket.bind(bindAddress, 0);
+      return await UdpPathProbe.probe(
+        socket: socket,
+        remoteAddress: address,
+        remotePort: candidate.port,
+        timeout: timeout,
+      );
+    } finally {
+      socket?.close();
+    }
+  }
+
+  /// Tries a bounded UDP reachability check against the signed server-reflexive
+  /// endpoint, then attempts direct TCP host candidates and finally the TLS
+  /// relay. A successful UDP check is diagnostic only, not an LTF2 data path.
+  /// Authentication failures after a direct TCP socket connects are never silently downgraded.
   static Future<Ltf2Session> connectDirectFirst({
     required SignedPeerAnnouncement announcement,
     required String expectedPeerId,
@@ -146,6 +176,20 @@ abstract final class Ltf2Client {
       nowEpochMillis: now,
     );
     Object? lastConnectFailure;
+    final udpCandidates = announcement.candidates
+        .where((candidate) => candidate.kind == PeerCandidateKind.serverReflexive)
+        .take(2);
+    for (final candidate in udpCandidates) {
+      onStatus?.call('Checking UDP reachability to ${candidate.address}:${candidate.port}…');
+      try {
+        final reachable = await probeServerReflexiveCandidate(candidate);
+        onStatus?.call(reachable
+            ? 'UDP endpoint responded; checking reliable direct TCP paths…'
+            : 'UDP endpoint did not respond; checking direct TCP and relay paths…');
+      } on Object catch (error) {
+        onStatus?.call('UDP check unavailable ($error); checking direct TCP and relay paths…');
+      }
+    }
     // Bound the direct attempt budget. Stale or private candidates must not
     // delay the relay fallback by multiplying long socket timeouts.
     for (final candidate in usable.take(4)) {
