@@ -493,15 +493,18 @@ public final class Engine {
                 javax.net.ssl.SSLContext tlsContext = javax.net.ssl.SSLContext.getDefault();
                 // Fail the UI request early if the relay hostname, TLS certificate,
                 // or public listener is not reachable; do not issue a broken invite.
-                try (javax.net.ssl.SSLSocket probe = (javax.net.ssl.SSLSocket) tlsContext.getSocketFactory().createSocket()) {
-                    probe.connect(new InetSocketAddress(relayHost, relayPort), 10_000);
-                    probe.setSoTimeout(10_000);
-                    javax.net.ssl.SSLParameters tlsParameters = probe.getSSLParameters();
-                    tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
-                    probe.setSSLParameters(tlsParameters);
-                    probe.setEnabledProtocols(Arrays.stream(probe.getSupportedProtocols())
-                            .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
-                    probe.startHandshake();
+                try (Socket rawProbe = new Socket()) {
+                    rawProbe.connect(new InetSocketAddress(relayHost, relayPort), 10_000);
+                    try (javax.net.ssl.SSLSocket probe = (javax.net.ssl.SSLSocket)
+                            tlsContext.getSocketFactory().createSocket(rawProbe, relayHost, relayPort, true)) {
+                        probe.setSoTimeout(10_000);
+                        javax.net.ssl.SSLParameters tlsParameters = probe.getSSLParameters();
+                        tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
+                        probe.setSSLParameters(tlsParameters);
+                        probe.setEnabledProtocols(Arrays.stream(probe.getSupportedProtocols())
+                                .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
+                        probe.startHandshake();
+                    }
                 }
                 server.startRelayRoom(relayHost, relayPort, token,
                         tlsContext.getSocketFactory(), 300_000);
