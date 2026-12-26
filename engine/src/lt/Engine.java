@@ -7,6 +7,7 @@ import lt.net.Server;
 import lt.net.PeerCandidate;
 import lt.net.SignedPeerAnnouncement;
 import lt.net.RendezvousClient;
+import lt.net.AnnouncementReplayGuard;
 import lt.net.NetworkInvitation;
 import lt.net.StunCandidateGatherer;
 import lt.net.UdpPathProbe;
@@ -92,7 +93,8 @@ public final class Engine {
     private Server server;
     private ApiServer api;
     private volatile DatagramSocket invitationStunSocket;
-    private volatile Thread invitationUdpResponder;
+    private volatile Thread invitationUdpExchange;
+    private final AnnouncementReplayGuard invitationAnnouncementReplayGuard = new AnnouncementReplayGuard();
 
     public Engine(Config cfg, int tcpPort, int apiPort, int discoveryPort, Map<String, String> options) {
         this.cfg = cfg;
@@ -224,9 +226,9 @@ public final class Engine {
         DatagramSocket stunSocket = invitationStunSocket;
         invitationStunSocket = null;
         if (stunSocket != null) stunSocket.close();
-        Thread udpResponder = invitationUdpResponder;
-        invitationUdpResponder = null;
-        if (udpResponder != null) udpResponder.interrupt();
+        Thread udpExchange = invitationUdpExchange;
+        invitationUdpExchange = null;
+        if (udpExchange != null) udpExchange.interrupt();
         scheduler.shutdownNow();
         pool.shutdownNow();
     }
@@ -255,6 +257,7 @@ public final class Engine {
                         SignedPeerAnnouncement remote = SignedPeerAnnouncement.decodeAndVerifySelfSigned(
                                 envelope, System.currentTimeMillis());
                         if (cfg.deviceId().equals(remote.deviceId())) continue;
+                        if (!invitationAnnouncementReplayGuard.accept(remote, System.currentTimeMillis())) continue;
                         for (PeerCandidate candidate : remote.candidates()) {
                             if (candidate.kind() != PeerCandidate.Kind.SERVER_REFLEXIVE ||
                                     candidate.isExpired(System.currentTimeMillis())) continue;
@@ -592,13 +595,13 @@ public final class Engine {
                                     nextSocket, now + 4 * 60 * 1000L),
                             "kitsunelink-mobile-udp-candidate");
                     candidateExchange.setDaemon(true);
-                    invitationUdpResponder = candidateExchange;
+                    invitationUdpExchange = candidateExchange;
                     candidateExchange.start();
                     scheduler.schedule(() -> {
                         if (invitationStunSocket == nextSocket) {
                             invitationStunSocket = null;
                             nextSocket.close();
-                            if (invitationUdpResponder == candidateExchange) invitationUdpResponder = null;
+                            if (invitationUdpExchange == candidateExchange) invitationUdpExchange = null;
                         }
                     }, 4, TimeUnit.MINUTES);
                 }
