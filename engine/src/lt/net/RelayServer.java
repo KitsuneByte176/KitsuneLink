@@ -56,13 +56,28 @@ public final class RelayServer implements AutoCloseable {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length < 2 || args.length > 3) {
-            System.err.println("Usage: RelayServer <PKCS12-keystore> <keystore-password> [port]");
+        if (args.length < 1 || args.length > 2) {
+            System.err.println("Usage: RelayServer <PKCS12-keystore> [port]");
+            System.err.println("Set KITSUNELINK_RELAY_KEYSTORE_PASSWORD or provide it at the console prompt.");
             System.exit(2);
         }
-        int port = args.length == 3 ? Integer.parseInt(args[2]) : 45457;
-        SSLServerSocketFactory factory = serverContext(Path.of(args[0]), args[1].toCharArray())
-                .getServerSocketFactory();
+        int port = args.length == 2 ? Integer.parseInt(args[1]) : 45457;
+        String configuredPassword = System.getenv("KITSUNELINK_RELAY_KEYSTORE_PASSWORD");
+        char[] password;
+        if (configuredPassword != null && !configuredPassword.isEmpty()) {
+            password = configuredPassword.toCharArray();
+        } else {
+            java.io.Console console = System.console();
+            if (console == null) throw new IllegalStateException("Set KITSUNELINK_RELAY_KEYSTORE_PASSWORD when running without an interactive console");
+            password = console.readPassword("Relay keystore password: ");
+            if (password == null || password.length == 0) throw new IllegalArgumentException("Keystore password is required");
+        }
+        SSLServerSocketFactory factory;
+        try {
+            factory = serverContext(Path.of(args[0]), password).getServerSocketFactory();
+        } finally {
+            Arrays.fill(password, '\\0');
+        }
         SSLServerSocket server = (SSLServerSocket) factory.createServerSocket();
         server.setReuseAddress(true);
         server.bind(new java.net.InetSocketAddress(port));
