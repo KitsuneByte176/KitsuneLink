@@ -56,14 +56,15 @@ public final class StunClient {
 
     static Endpoint parseResponse(byte[] packet, byte[] expectedTransaction) throws IOException {
         if (packet.length < HEADER_LENGTH) throw new IOException("Truncated STUN response");
+        if (expectedTransaction == null || expectedTransaction.length != 12)
+            throw new IOException("Invalid expected STUN transaction ID");
         int type = u16(packet, 0);
         int messageLength = u16(packet, 2);
         if (type != BINDING_SUCCESS) throw new IOException("STUN server did not return a Binding Success response");
         if ((messageLength & 3) != 0 || messageLength != packet.length - HEADER_LENGTH)
             throw new IOException("Invalid STUN message length");
         if (readInt(packet, 4) != MAGIC_COOKIE) throw new IOException("Invalid STUN magic cookie");
-        if (expectedTransaction == null || expectedTransaction.length != 12
-                || !constantTimeEquals(packet, 8, expectedTransaction))
+        if (!constantTimeEquals(packet, 8, expectedTransaction))
             throw new IOException("STUN transaction ID mismatch");
 
         int offset = HEADER_LENGTH;
