@@ -104,9 +104,13 @@ abstract final class WebRtcDirectConnector {
       );
 
       onStatus?.call('Direct path established; authenticating the direct LTF2 channel…');
+      // The first control session may have consumed a one-time pairing code
+      // and saved the permanent credential in OS secure storage.
+      final directPairingCode =
+          await identityStore.readPeerCode(expectedPeerId) ?? pairingCode;
       final directSession = await Ltf2Client.connectOverTransport(
         transport: transport,
-        pairingCode: pairingCode,
+        pairingCode: directPairingCode,
         identity: identity,
         identityStore: identityStore,
         approveFirstContact: approveFirstContact,
