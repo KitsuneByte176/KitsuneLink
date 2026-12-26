@@ -19,6 +19,7 @@ public final class Server {
     private final ConcurrentHashMap<String, long[]> fails = new ConcurrentHashMap<>();
     // Track sockets from accept through handshake/session so stop() can unblock socket reads.
     private final java.util.Set<Socket> activeSockets = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<PeerTransport> activeTransports = ConcurrentHashMap.newKeySet();
     // Bound unauthenticated and authenticated sessions; never create an unbounded number of threads.
     private final ThreadPoolExecutor sessions = new ThreadPoolExecutor(
             8, 16, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32),
@@ -42,6 +43,9 @@ public final class Server {
         running = false;
         try { if (ss != null) ss.close(); } catch (IOException ignored) { }
         for (Socket socket : activeSockets) closeQuietly(socket);
+        for (PeerTransport transport : activeTransports) {
+            try { transport.close(); } catch (IOException ignored) { }
+        }
         // Closing sockets unblocks workers. Give them a short graceful window to finish
         // audit writes and cleanup before resorting to interruption.
         sessions.shutdown();
@@ -103,19 +107,32 @@ public final class Server {
     }
 
     private void handle(Socket s) {
+        handleTransport(new SocketPeerTransport(s), s);
+    }
+
+    /**
+     * Handles an already-connected reliable byte stream. This is the common
+     * authenticated session path for TCP and optional relay transports.
+     */
+    public void handleTransport(PeerTransport transport) {
+        handleTransport(transport, null);
+    }
+
+    private void handleTransport(PeerTransport transport, Socket acceptedSocket) {
+        activeTransports.add(transport);
+        String ip = transport.remoteAddress();
         try {
-            String ip = s.getInetAddress().getHostAddress();
             if (blocked(ip)) return;
             SecureChannel ch;
             boolean peerValidated = false;
             try {
                 String oneTimeCode = engine.cfg.oneTimeCode();
                 if (oneTimeCode == null) {
-                    ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), engine.cfg.encryption());
+                    ch = SecureChannel.server(transport, engine.identity(), engine.cfg.code(), engine.cfg.encryption());
                 } else {
                     synchronized (engine.cfg) {
                         oneTimeCode = engine.cfg.oneTimeCode();
-                        ch = SecureChannel.server(s, engine.identity(), engine.cfg.code(), oneTimeCode, engine.cfg.encryption());
+                        ch = SecureChannel.server(transport, engine.identity(), engine.cfg.code(), oneTimeCode, engine.cfg.encryption());
                         if (ch.authenticatedWithOneTimeCode()) {
                             if (!ch.encrypted) {
                                 ch.sendJson(Json.map("ok", false, "error", "One-time pairing requires encryption to protect the persistent credential exchange. Enable encryption on at least one device."));
@@ -195,8 +212,10 @@ public final class Server {
                 ch.close();
             }
         } finally {
-            activeSockets.remove(s);
-            closeQuietly(s);
+            activeTransports.remove(transport);
+            if (acceptedSocket != null) activeSockets.remove(acceptedSocket);
+            try { transport.close(); } catch (IOException ignored) { }
+            if (acceptedSocket != null) closeQuietly(acceptedSocket);
         }
     }
 
