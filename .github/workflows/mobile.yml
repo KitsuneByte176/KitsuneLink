@@ -89,18 +89,87 @@ jobs:
           fi
           yes | "$SDKMANAGER" "platforms;android-36"
           python - <<'PY'
+          import re
           from pathlib import Path
           candidates = [Path('android/app/build.gradle'), Path('android/app/build.gradle.kts')]
-          for gradle in candidates:
-              if not gradle.exists():
-                  continue
-              source = gradle.read_text()
-              updated = source.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 36')
-              updated = updated.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 36')
-              updated = updated.replace('compileSdkVersion = flutter.compileSdkVersion', 'compileSdkVersion = 36')
-              if updated == source:
-                  raise SystemExit(f'Could not locate Flutter compileSdk setting in {gradle}')
-              gradle.write_text(updated)
+          gradle = next((path for path in candidates if path.exists()), None)
+          if gradle is None:
+              raise SystemExit('Flutter did not generate an Android app Gradle file')
+          source = gradle.read_text()
+          pattern = r'(?m)^(\\s*compileSdk(?:Version)?\\s*=?\\s*)(?:flutter\\.compileSdkVersion|[0-9]+)(\\s*)
+      - name: Add Android local-network permissions
+        working-directory: mobile
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          permissions = ['<uses-permission android:name="android.permission.INTERNET"/>', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>', '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>', '<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>']
+          for permission in permissions:
+              if permission not in s:
+                  s = s.replace('<application', permission + '\n    <application', 1)
+          s = s.replace('android:allowBackup="true"', 'android:allowBackup="false"')
+          p.write_text(s)
+          PY
+      - name: Generate KitsuneLink app icons
+        run: python scripts/generate-icons.py
+      - name: Resolve packages
+        working-directory: mobile
+        run: flutter pub get
+      - name: Apply Android launcher icon
+        working-directory: mobile
+        run: dart run flutter_launcher_icons
+      - name: Build debug APK
+        working-directory: mobile
+        run: flutter build apk --debug
+      - name: Upload Android debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitsuneLink-Android-debug
+          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios-simulator-build:
+    name: iOS simulator build (unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate iOS platform project
+        working-directory: mobile
+        run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
+      - name: Declare local-network privacy purpose
+        working-directory: mobile
+        run: |
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string KitsuneLink discovers your paired computers on your local network." ios/Runner/Info.plist
+      - name: Generate KitsuneLink app icons
+        run: python scripts/generate-icons.py
+      - name: Resolve packages
+        working-directory: mobile
+        run: flutter pub get
+      - name: Apply iOS launcher icon
+        working-directory: mobile
+        run: dart run flutter_launcher_icons
+      - name: Build unsigned iOS simulator app
+        working-directory: mobile
+        run: flutter build ios --simulator --no-codesign
+      - name: Upload iOS simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitsuneLink-iOS-simulator-unsigned
+          path: mobile/build/ios/iphonesimulator/Runner.app
+          if-no-files-found: error
+          retention-days: 14
+
+          updated, replacements = re.subn(pattern, r'\\g<1>36\\g<2>', source)
+          if replacements == 0:
+              raise SystemExit(f'Could not locate compileSdk setting in {gradle}')
+          gradle.write_text(updated)
+          print(f'Updated {gradle} compileSdk to 36') 
           PY
       - name: Add Android local-network permissions
         working-directory: mobile
