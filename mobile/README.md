@@ -24,7 +24,7 @@ The app is not yet a complete file-transfer client. The remaining work includes:
 - Android multicast-lock and iOS local-network permission behavior on physical devices.
 - App signing, release packaging, store metadata, privacy disclosures and physical-device testing on supported OS versions.
 
-The app UI intentionally does not expose a general connect/transfer action until the end-to-end operation layer and cross-platform interoperability tests pass. Discovery is untrusted metadata, not authentication. A secure session alone does not mean a transfer operation is supported.
+The mobile UI currently exposes a test-build phone-to-desktop file-send flow. It must not be treated as release-ready until the Java/Dart handshake and full transfer have passed automated real-socket interoperability tests and physical Android/iPhone testing. Discovery is untrusted metadata, not authentication.
 
 ## Development
 
