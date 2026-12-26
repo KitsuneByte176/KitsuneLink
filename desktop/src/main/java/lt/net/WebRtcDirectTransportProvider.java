@@ -49,7 +49,7 @@ public final class WebRtcDirectTransportProvider implements DirectTransportProvi
             SessionImpl session = new SessionImpl(runtime, peer);
             peer.onError(error -> Engine.log("WebRTC direct peer error: " + error.getClass().getSimpleName()));
             peer.onStateChange(state -> {
-                if (state == PeerState.FAILED || state == PeerState.CLOSED) {
+                if (state == PeerState.CLOSED) {
                     CompletableFuture.runAsync(session::close);
                 }
             });
