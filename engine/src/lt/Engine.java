@@ -7,7 +7,6 @@ import lt.net.Server;
 import lt.net.PeerCandidate;
 import lt.net.SignedPeerAnnouncement;
 import lt.net.RendezvousClient;
-import lt.net.AnnouncementReplayGuard;
 import lt.net.NetworkInvitation;
 import lt.net.StunCandidateGatherer;
 import lt.net.UdpPathProbe;
@@ -93,8 +92,6 @@ public final class Engine {
     private Server server;
     private ApiServer api;
     private volatile DatagramSocket invitationStunSocket;
-    private volatile Thread invitationUdpExchange;
-    private final AnnouncementReplayGuard invitationAnnouncementReplayGuard = new AnnouncementReplayGuard();
 
     public Engine(Config cfg, int tcpPort, int apiPort, int discoveryPort, Map<String, String> options) {
         this.cfg = cfg;
@@ -226,60 +223,8 @@ public final class Engine {
         DatagramSocket stunSocket = invitationStunSocket;
         invitationStunSocket = null;
         if (stunSocket != null) stunSocket.close();
-        Thread udpExchange = invitationUdpExchange;
-        invitationUdpExchange = null;
-        if (udpExchange != null) udpExchange.interrupt();
         scheduler.shutdownNow();
         pool.shutdownNow();
-    }
-
-    /**
-     * Waits for the phone's short-lived signed UDP candidate, then runs the
-     * same token-based connectivity check from the retained STUN socket.
-     * The envelope is self-signed but not yet trusted: it is used only for a
-     * bounded probe to a public server-reflexive address, never for LTF2.
-     */
-    private void awaitMobileUdpCandidate(String host, int port, byte[] token,
-                                         DatagramSocket socket, long expiresAt) {
-        try {
-            while (!socket.isClosed() && System.currentTimeMillis() < expiresAt) {
-                List<byte[]> envelopes;
-                try {
-                    envelopes = RendezvousClient.fetchTls(host, port, token,
-                            javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 1500);
-                } catch (Exception unavailable) {
-                    try { Thread.sleep(500); }
-                    catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
-                    continue;
-                }
-                for (byte[] envelope : envelopes) {
-                    try {
-                        SignedPeerAnnouncement remote = SignedPeerAnnouncement.decodeAndVerifySelfSigned(
-                                envelope, System.currentTimeMillis());
-                        if (cfg.deviceId().equals(remote.deviceId())) continue;
-                        if (!invitationAnnouncementReplayGuard.accept(remote, System.currentTimeMillis())) continue;
-                        for (PeerCandidate candidate : remote.candidates()) {
-                            if (candidate.kind() != PeerCandidate.Kind.SERVER_REFLEXIVE ||
-                                    candidate.isExpired(System.currentTimeMillis())) continue;
-                            InetAddress address = InetAddress.getByName(candidate.address());
-                            if (!StunCandidateGatherer.isPublicEndpoint(address)) continue;
-                            boolean reachable = UdpPathProbe.probe(socket,
-                                    new InetSocketAddress(address, candidate.port()), 4000);
-                            if (reachable) log("Simultaneous UDP connectivity check succeeded for a remote phone candidate");
-                            else log("Remote phone UDP candidate did not establish a direct path; TCP/relay fallback remains available");
-                            return;
-                        }
-                    } catch (Exception invalidOrUnreachable) {
-                        // Ignore malformed/untrusted room content and keep waiting
-                        // for the phone's valid, short-lived candidate.
-                    }
-                }
-                try { Thread.sleep(500); }
-                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
-            }
-        } finally {
-            Arrays.fill(token, (byte) 0);
-        }
     }
 
     private static List<PeerCandidate> localNetworkCandidates(String deviceId, int port, long expiry)
@@ -518,6 +463,46 @@ public final class Engine {
             notifyUser("KitsuneLink poke", session.ch.peerName + " sent you a friendly poke.", false);
             session.ch.sendJson(Json.map("ok", true, "op", "diag.poked", "nonce", nonce));
         });
+        registerOp("network.udpCandidate", (session, req) -> {
+            Object raw = req.get("candidate");
+            if (!(raw instanceof Map<?, ?> supplied))
+                throw new IOException("Missing UDP candidate");
+            Map<String, Object> candidateFields = new HashMap<>();
+            for (Map.Entry<?, ?> entry : supplied.entrySet()) {
+                if (!(entry.getKey() instanceof String key))
+                    throw new IOException("Invalid UDP candidate field");
+                candidateFields.put(key, entry.getValue());
+            }
+            PeerCandidate candidate;
+            try { candidate = PeerCandidate.fromMap(candidateFields, System.currentTimeMillis()); }
+            catch (IllegalArgumentException invalid) { throw new IOException("Invalid UDP candidate", invalid); }
+            if (!session.ch.peerId.equals(candidate.deviceId()) ||
+                    candidate.kind() != PeerCandidate.Kind.SERVER_REFLEXIVE)
+                throw new IOException("UDP candidate identity or type does not match the authenticated peer");
+            InetAddress address = InetAddress.getByName(candidate.address());
+            if (!StunCandidateGatherer.isPublicEndpoint(address))
+                throw new IOException("Only public server-reflexive UDP candidates are accepted");
+            DatagramSocket socket = invitationStunSocket;
+            if (socket == null || socket.isClosed()) {
+                session.ch.sendJson(Json.map("ok", false, "op", "network.udpCandidate.unavailable"));
+                return;
+            }
+            session.ch.sendJson(Json.map("ok", true, "op", "network.udpCandidate.accepted"));
+            try {
+                pool.execute(() -> {
+                    try {
+                        boolean reachable = UdpPathProbe.probe(socket,
+                                new InetSocketAddress(address, candidate.port()), 4000);
+                        log(reachable ? "Simultaneous UDP connectivity check succeeded for authenticated phone peer"
+                                : "Authenticated phone UDP candidate was not reachable; TCP/relay remain available");
+                    } catch (IOException failure) {
+                        if (!socket.isClosed()) log("UDP connectivity check failed: " + failure.getClass().getSimpleName());
+                    }
+                });
+            } catch (RejectedExecutionException overloaded) {
+                log("UDP connectivity check skipped because the bounded worker pool is full");
+            }
+        });
         registerOp("diag.speed", (session, req) -> {
             if (!session.ch.encrypted) throw new IOException("Speed test requires an encrypted connection");
             long expected = Json.num(req, "bytes", -1);
@@ -589,19 +574,10 @@ public final class Engine {
                     invitationStunSocket = nextSocket;
                     stunResult = null; // Engine owns the socket until invitation expiry/shutdown.
                     if (previousSocket != null) previousSocket.close();
-                    byte[] exchangeToken = token.clone();
-                    Thread candidateExchange = new Thread(() ->
-                            awaitMobileUdpCandidate(rendezvousHost, rendezvousPort, exchangeToken,
-                                    nextSocket, now + 4 * 60 * 1000L),
-                            "kitsunelink-mobile-udp-candidate");
-                    candidateExchange.setDaemon(true);
-                    invitationUdpExchange = candidateExchange;
-                    candidateExchange.start();
                     scheduler.schedule(() -> {
                         if (invitationStunSocket == nextSocket) {
                             invitationStunSocket = null;
                             nextSocket.close();
-                            if (invitationUdpExchange == candidateExchange) invitationUdpExchange = null;
                         }
                     }, 4, TimeUnit.MINUTES);
                 }
