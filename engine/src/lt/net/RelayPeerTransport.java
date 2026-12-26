@@ -27,9 +27,11 @@ public final class RelayPeerTransport implements PeerTransport {
                                                  int role, SSLSocketFactory factory,
                                                  int timeoutMillis) throws IOException {
         Objects.requireNonNull(factory, "factory");
-        SSLSocket socket = (SSLSocket) factory.createSocket();
+        Socket raw = new Socket();
+        SSLSocket socket = null;
         try {
-            socket.connect(new InetSocketAddress(host, port), timeoutMillis);
+            raw.connect(new InetSocketAddress(host, port), timeoutMillis);
+            socket = (SSLSocket) factory.createSocket(raw, host, port, true);
             socket.setSoTimeout(timeoutMillis);
             SSLParameters tlsParameters = socket.getSSLParameters();
             tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -39,7 +41,8 @@ public final class RelayPeerTransport implements PeerTransport {
             socket.startHandshake();
             return connect(socket, roomToken, role, timeoutMillis);
         } catch (IOException | RuntimeException failure) {
-            try { socket.close(); } catch (IOException ignored) { }
+            try { if (socket != null) socket.close(); else raw.close(); }
+            catch (IOException ignored) { }
             throw failure;
         }
     }
