@@ -8,8 +8,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Short-lived, untrusted connection metadata exchanged by a future signalling
- * or manual-invitation layer. It is deliberately not an authenticated identity.
+ * Short-lived, untrusted connection metadata exchanged by the rendezvous
+ * and invitation layers. It is deliberately not an authenticated identity.
  */
 public record PeerCandidate(String deviceId, Kind kind, String address, int port, long expiresAtEpochMillis) {
     public enum Kind { HOST, SERVER_REFLEXIVE }
@@ -24,7 +24,7 @@ public record PeerCandidate(String deviceId, Kind kind, String address, int port
         if (expiresAtEpochMillis <= 0) throw new IllegalArgumentException("Invalid candidate expiry");
         try {
             if (address.indexOf(':') >= 0) {
-                if (!(InetAddress.getByName(address) instanceof java.net.Inet6Address))
+                if (address.indexOf('%') >= 0 || !(InetAddress.getByName(address) instanceof java.net.Inet6Address))
                     throw new IllegalArgumentException("Candidate address must be a numeric IPv6 address");
             } else {
                 String[] octets = address.split("\\.", -1);
