@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:kitsunelink_mobile/discovery/lan_discovery.dart';
+import 'package:kitsunelink_mobile/protocol/ltf2_client.dart';
+import 'package:kitsunelink_mobile/protocol/ltf2_transfer_sender.dart';
 import 'package:kitsunelink_mobile/security/secure_identity_store.dart';
 
 void main() => runApp(const KitsuneLinkApp());
 
 class KitsuneLinkApp extends StatelessWidget {
   const KitsuneLinkApp({super.key});
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'KitsuneLink',
@@ -21,16 +26,22 @@ class KitsuneLinkApp extends StatelessWidget {
 
 class MobileHomePage extends StatefulWidget {
   const MobileHomePage({super.key});
+
   @override
   State<MobileHomePage> createState() => _MobileHomePageState();
 }
 
 class _MobileHomePageState extends State<MobileHomePage> {
   final LanDiscovery _discovery = LanDiscovery();
+  final SecureIdentityStore _identityStore =
+      SecureIdentityStore(PlatformSecretStore());
   StreamSubscription<List<DiscoveredDevice>>? _subscription;
   List<DiscoveredDevice> _devices = const [];
   MobileIdentity? _identity;
   String? _error;
+  String? _busyDeviceId;
+  String _transferStatus = '';
+  double? _progress;
   bool _scanning = false;
 
   @override
@@ -42,7 +53,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
 
   Future<void> _loadIdentity() async {
     try {
-      final identity = await SecureIdentityStore(PlatformSecretStore()).loadOrCreate();
+      final identity = await _identityStore.loadOrCreate();
       if (mounted) setState(() => _identity = identity);
     } catch (error) {
       if (mounted) setState(() => _error = 'Secure identity storage unavailable: $error');
@@ -50,7 +61,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
   }
 
   Future<void> _startDiscovery() async {
-    setState(() { _scanning = true; });
+    if (mounted) setState(() { _scanning = true; _error = null; });
     try {
       await _discovery.start();
       await _subscription?.cancel();
@@ -66,6 +77,169 @@ class _MobileHomePageState extends State<MobileHomePage> {
     }
   }
 
+  Future<void> _connectAndSend(DiscoveredDevice device) async {
+    if (_identity == null || _busyDeviceId != null) return;
+    final codeController = TextEditingController();
+    String? code;
+    try {
+      final saved = await _identityStore.readPeerCode(device.id);
+      if (saved != null) codeController.text = saved;
+    } catch (error) {
+      _showMessage('Saved pairing credential error: $error');
+      codeController.dispose();
+      return;
+    }
+
+    final entered = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Connect to ${device.name}'),
+        content: TextField(
+          controller: codeController,
+          autofocus: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(
+            labelText: 'Pairing code',
+            hintText: 'ABCDE-FGHIJ',
+            helperText: 'Leave the saved code unchanged, or enter a new code.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    if (entered != true || !mounted) {
+      codeController.dispose();
+      return;
+    }
+    code = codeController.text.trim();
+    codeController.dispose();
+    if (code.isEmpty) {
+      _showMessage('Enter the pairing code shown by the desktop.');
+      return;
+    }
+
+    setState(() {
+      _busyDeviceId = device.id;
+      _error = null;
+      _transferStatus = 'Connecting securely to ${device.name}…';
+      _progress = null;
+    });
+
+    Ltf2Session? session;
+    try {
+      session = await Ltf2Client.connect(
+        host: device.host,
+        port: device.port,
+        pairingCode: code,
+        identity: _identity!,
+        identityStore: _identityStore,
+        expectedPeerId: device.id,
+        approveFirstContact: ({
+          required String peerId,
+          required String peerName,
+          required String fingerprint,
+        }) async {
+          if (!mounted) return false;
+          return await showDialog<bool>(
+                context: context,
+                barrierDismissible: false,
+                builder: (dialogContext) => AlertDialog(
+                  title: const Text('Verify this desktop'),
+                  content: Text(
+                    'You are pairing with $peerName. Compare this fingerprint '
+                    'with the desktop if it displays one:\n\n$fingerprint\n\n'
+                    'Only approve if this is the computer you intended to connect to.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      child: const Text('Reject'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      child: const Text('Approve identity'),
+                    ),
+                  ],
+                ),
+              ) ??
+              false;
+        },
+      );
+
+      if (!mounted) return;
+      setState(() => _transferStatus = 'Choose files to send to ${device.name}.');
+      final selection = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        type: FileType.any,
+        withData: false,
+      );
+      if (selection == null || selection.files.isEmpty) {
+        _showMessage('Connected securely. No files were selected.');
+        return;
+      }
+
+      setState(() {
+        _transferStatus = 'Sending files to ${device.name}…';
+        _progress = 0;
+      });
+      await Ltf2TransferSender.sendFiles(
+        session: session,
+        selected: selection.files,
+        onProgress: (sent, total) {
+          if (!mounted) return;
+          setState(() {
+            _progress = total == 0 ? 1 : sent / total;
+            _transferStatus = 'Sending ${_formatBytes(sent)} of ${_formatBytes(total)}';
+          });
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _progress = 1;
+          _transferStatus = 'Transfer completed to ${device.name}.';
+        });
+        _showMessage('Files sent successfully.');
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.toString();
+          _transferStatus = 'Transfer did not complete.';
+        });
+      }
+    } finally {
+      await session?.close();
+      if (mounted) setState(() => _busyDeviceId = null);
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
   @override
   void dispose() {
     unawaited(_subscription?.cancel());
@@ -78,11 +252,13 @@ class _MobileHomePageState extends State<MobileHomePage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('KitsuneLink'),
-      actions: [IconButton(
-        tooltip: 'Scan again',
-        onPressed: _scanning ? null : _startDiscovery,
-        icon: const Icon(Icons.refresh),
-      )],
+      actions: [
+        IconButton(
+          tooltip: 'Scan again',
+          onPressed: _scanning || _busyDeviceId != null ? null : _startDiscovery,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
     ),
     body: Center(
       child: ConstrainedBox(
@@ -95,57 +271,81 @@ class _MobileHomePageState extends State<MobileHomePage> {
               Text('Your devices', style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 8),
               const Text(
-                'Desktop devices on your local network appear here. '
-                'Discovery is not authentication; secure pairing is required before transfers.',
+                'Choose a KitsuneLink desktop on the same local network, verify its identity, '
+                'and send files over an encrypted connection.',
               ),
               const SizedBox(height: 12),
               if (_identity != null)
-                Text('This phone identity: ' + _identity!.deviceId.substring(0, 8),
-                  style: Theme.of(context).textTheme.labelSmall),
+                Text(
+                  'This phone identity: ${_identity!.deviceId.substring(0, 8)}',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
               if (_identity == null && _error == null)
                 const LinearProgressIndicator(),
-              if (_error != null) Card(child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(_error!),
-              )),
+              if (_error != null)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(_error!),
+                  ),
+                ),
+              if (_transferStatus.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(_transferStatus),
+                if (_progress != null) ...[
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(value: _progress),
+                ],
+              ],
               const SizedBox(height: 12),
               if (_scanning && _devices.isEmpty)
                 const Center(child: CircularProgressIndicator()),
               if (!_scanning && _devices.isEmpty && _error == null)
-                const Card(child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    'No KitsuneLink desktops found yet. Make sure your phone and '
-                    'computer are on the same Wi-Fi network and UDP port 45454 is allowed.',
-                  ),
-                )),
-              Expanded(child: ListView.separated(
-                itemCount: _devices.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  final device = _devices[index];
-                  return ListTile(
-                    leading: const CircleAvatar(child: Icon(Icons.desktop_windows)),
-                    title: Text(device.name),
-                    subtitle: Text(device.platform + ' • ' + device.address),
-                    trailing: const Icon(Icons.lock_outline),
-                    onTap: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: Text(device.name),
-                        content: const Text(
-                          'This desktop has been discovered, but secure LTF2 pairing '
-                          'is not yet enabled. No connection or transfer has started.',
-                        ),
-                        actions: [TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('Close'),
-                        )],
-                      ),
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text(
+                      'No KitsuneLink desktops found yet. Make sure your phone and '
+                      'computer are on the same Wi-Fi network and UDP port 45454 is allowed.',
                     ),
-                  );
-                },
-              )),
+                  ),
+                ),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: _devices.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) {
+                    final device = _devices[index];
+                    final busy = _busyDeviceId == device.id;
+                    return Card(
+                      child: ListTile(
+                        leading: const CircleAvatar(
+                          child: Icon(Icons.desktop_windows),
+                        ),
+                        title: Text(device.name),
+                        subtitle: Text('${device.platform} • ${device.address}'),
+                        trailing: busy
+                            ? const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.send),
+                        enabled: _identity != null && _busyDeviceId == null,
+                        onTap: () => _connectAndSend(device),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'Mobile test build: phone-to-desktop file sending is enabled. '
+                  'Phone-side receiving, folder selection and background transfers are not included yet.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
             ],
           ),
         ),
