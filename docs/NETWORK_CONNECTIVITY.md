@@ -1,0 +1,52 @@
+# KitsuneLink cross-network connectivity (NET)
+
+## Goals
+
+- Keep existing LAN discovery and TCP/LTF2 behavior working unchanged.
+- Reuse the authenticated LTF2 session over reliable, ordered byte-stream transports.
+- Prefer direct peer-to-peer connectivity; never upload files to a discovery service.
+- Treat discovery/signalling data as untrusted hints. LTF2 identity verification remains authoritative.
+- Make relay use optional and visible to users.
+
+## Transport architecture (NET-1)
+
+`PeerTransport` is the byte-stream boundary consumed by LTF2. `SocketPeerTransport` wraps the current TCP socket and is the compatibility/default LAN transport. New transports must preserve ordered, reliable byte delivery, bounded buffering, close semantics and read timeouts.
+
+Raw UDP is **not** a `PeerTransport`: UDP datagrams can be lost, duplicated and reordered. A future direct transport must use a reliable stream technology (for example an ICE-negotiated WebRTC DataChannel configured for ordered reliable delivery, or another reviewed equivalent) before LTF2 frames can run over it.
+
+The existing Socket overloads remain available. The transport overloads are additive; no LTF2 message, cryptographic handshake, frame format, API or persisted settings are changed.
+
+## Discovery and signalling (NET-2)
+
+LAN UDP broadcast remains independent and continues to work without internet access. Internet discovery will exchange only short-lived device rendezvous metadata and connection candidates. Device IDs and advertised endpoints are not authentication. Before a connection is trusted, the existing LTF2 pairing proof, persistent device signing key and peer-key pinning must succeed.
+
+The initial design must support manual invitation exchange so a central directory is not mandatory. Any optional signalling service must be replaceable and must not receive file payloads or private keys.
+
+## STUN and NAT discovery (NET-3)
+
+STUN Binding is used only to learn a server-reflexive UDP endpoint. A successful STUN response does not prove that a peer-to-peer path can be established and does not reveal all NAT filtering behavior. Use multiple configured STUN servers, short timeouts and bounded retries. Never treat a STUN endpoint as a device identity.
+
+The current Java STUN helper starts with RFC 5389 IPv4 XOR-MAPPED-ADDRESS parsing. IPv6 support and broader RFC 8489 behavior must be completed and tested before claiming full dual-stack support.
+
+## Direct connectivity (NET-4)
+
+Direct connectivity requires candidate exchange plus connectivity checks (ICE-style). The implementation must account for host, server-reflexive and IPv6 candidates, simultaneous checks, consent/keepalive, path failure and network changes. Do not implement raw UDP as if it were a reliable LTF2 stream. A reliable ordered data channel is required.
+
+A direct path is best-effort: symmetric NAT, carrier-grade NAT, UDP blocking and restrictive firewalls can prevent it. NET-5 relay fallback is required for dependable coverage across those networks.
+
+## Security requirements
+
+- Signalling and STUN are untrusted.
+- No unauthenticated endpoint may trigger a file transfer.
+- Never disable host firewalls or silently open router ports.
+- Preserve LTF2 transcript signatures, pairing authentication, peer-key pinning and encrypted frames.
+- Bound connection attempts, packet sizes, candidate counts, retries and memory.
+- Avoid logging pairing codes, private keys, file contents or full invitation secrets.
+
+## Release gates
+
+- Existing LAN regressions pass unchanged.
+- Java and Dart LTF2 interoperability is tested over the new reliable transport.
+- NAT/firewall matrix is documented; CGNAT and UDP-blocked cases are not falsely advertised as direct-connect capable.
+- Network changes reconnect and resume only from receiver-confirmed offsets.
+- Windows, macOS, Linux, Android and iOS are tested on physical networks.
