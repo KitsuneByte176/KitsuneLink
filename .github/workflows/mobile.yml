@@ -138,118 +138,14 @@ jobs:
           changed = []
           for gradle in candidates:
               source = gradle.read_text()
-              updated, count = re.subn(
-                  r'(?m)^(\\s*compileSdkVersion\\s+)\\d+(\\s*)
-        working-directory: mobile
-        run: dart run flutter_launcher_icons
-      - name: Build debug APK
-        working-directory: mobile
-        run: flutter build apk --debug
-      - name: Upload Android debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: KitsuneLink-Android-debug
-          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
-  ios-simulator-build:
-    name: iOS simulator build (unsigned)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Generate iOS platform project
-        working-directory: mobile
-        run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
-      - name: Declare local-network privacy purpose
-        working-directory: mobile
-        run: |
-          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string KitsuneLink discovers your paired computers on your local network." ios/Runner/Info.plist
-      - name: Generate KitsuneLink app icons
-        run: python scripts/generate-icons.py
-      - name: Resolve packages
-        working-directory: mobile
-        run: flutter pub get
-      - name: Apply iOS launcher icon
-        working-directory: mobile
-        run: dart run flutter_launcher_icons
-      - name: Build unsigned iOS simulator app
-        working-directory: mobile
-        run: flutter build ios --simulator --no-codesign
-      - name: Upload iOS simulator app
-        uses: actions/upload-artifact@v4
-        with:
-          name: KitsuneLink-iOS-simulator-unsigned
-          path: mobile/build/ios/iphonesimulator/Runner.app
-          if-no-files-found: error
-          retention-days: 14
-,
-                  r'\\g<1>36\\g<2>',
-                  source,
-              )
-              if count == 0:
-                  updated, count = re.subn(
-                      r'(?m)^(\\s*compileSdk\\s*=\\s*)\\d+(\\s*)
-        working-directory: mobile
-        run: dart run flutter_launcher_icons
-      - name: Build debug APK
-        working-directory: mobile
-        run: flutter build apk --debug
-      - name: Upload Android debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: KitsuneLink-Android-debug
-          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
-  ios-simulator-build:
-    name: iOS simulator build (unsigned)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Generate iOS platform project
-        working-directory: mobile
-        run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
-      - name: Declare local-network privacy purpose
-        working-directory: mobile
-        run: |
-          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string KitsuneLink discovers your paired computers on your local network." ios/Runner/Info.plist
-      - name: Generate KitsuneLink app icons
-        run: python scripts/generate-icons.py
-      - name: Resolve packages
-        working-directory: mobile
-        run: flutter pub get
-      - name: Apply iOS launcher icon
-        working-directory: mobile
-        run: dart run flutter_launcher_icons
-      - name: Build unsigned iOS simulator app
-        working-directory: mobile
-        run: flutter build ios --simulator --no-codesign
-      - name: Upload iOS simulator app
-        uses: actions/upload-artifact@v4
-        with:
-          name: KitsuneLink-iOS-simulator-unsigned
-          path: mobile/build/ios/iphonesimulator/Runner.app
-          if-no-files-found: error
-          retention-days: 14
-,
-                      r'\\g<1>36\\g<2>',
-                      source,
-                  )
-              if count:
+              updated = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', source)
+              if updated == source:
+                  updated = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
+              if updated != source:
                   gradle.write_text(updated)
                   changed.append(str(gradle))
           if not changed:
-              raise SystemExit('Found file_picker but could not update its numeric compileSdk setting')
+              raise SystemExit('Found file_picker but could not update its compileSdk setting')
           print('Updated file_picker compileSdk to API 36:', ', '.join(changed))
           PY
       - name: Apply Android launcher icon
