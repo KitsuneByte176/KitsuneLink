@@ -102,7 +102,12 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
   void abort() {
     if (_closed) return;
     _closed = true;
-    _finishInput();
+    _pending.clear();
+    _inputEnding = true;
+    if (!_inputClosed) {
+      _inputClosed = true;
+      unawaited(_input.close());
+    }
     unawaited(channel.close().then((_) => onClose?.call()));
   }
 
