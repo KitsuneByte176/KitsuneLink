@@ -39,6 +39,7 @@ for test in \
   lt.features.SyncEndToEndRegression \
   lt.net.SecureChannelOneTimePairingRegression \
   lt.net.StunClientRegression \
+  lt.net.StunCandidateGathererRegression \
   lt.net.PeerCandidateRegression \
   lt.net.UdpPathProbeRegression \
   lt.net.SignedPeerAnnouncementRegression \
