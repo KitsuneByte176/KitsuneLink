@@ -4,12 +4,12 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:kitsunelink_mobile/discovery/lan_discovery.dart';
-import 'package:kitsunelink_mobile/protocol/mobile_udp_candidate_exchange.dart';
 import 'package:kitsunelink_mobile/protocol/ltf2_client.dart';
 import 'package:kitsunelink_mobile/protocol/ltf2_transfer_sender.dart';
 import 'package:kitsunelink_mobile/protocol/network_invitation.dart';
 import 'package:kitsunelink_mobile/protocol/rendezvous_client.dart';
 import 'package:kitsunelink_mobile/protocol/signed_peer_announcement.dart';
+import 'package:kitsunelink_mobile/protocol/webrtc_direct_connector.dart';
 import 'package:kitsunelink_mobile/security/secure_identity_store.dart';
 
 void main() => runApp(const KitsuneLinkApp());
@@ -309,19 +309,22 @@ class _MobileHomePageState extends State<MobileHomePage> {
               if (mounted) setState(() => _transferStatus = message);
             },
           );
-          // Only publish/probe the phone endpoint after the LTF2 peer has
-          // authenticated and first-contact approval (if needed) has completed.
-          final udpReachable = await MobileUdpCandidateExchange.publishAndProbe(
-            session: session,
-            desktopAnnouncement: announcements.single,
+          // The original authenticated LTF2 connection is the private
+          // signaling channel. A direct ICE/SCTP data channel gets its own
+          // fresh LTF2 handshake; on ICE failure keep the working TCP/relay.
+          final directSession = await WebRtcDirectConnector.tryConnect(
+            signalingSession: session,
+            pairingCode: pairingCode,
             identity: _identity!,
+            identityStore: _identityStore,
+            approveFirstContact: approve,
+            announcement: announcements.single,
+            expectedPeerId: invitation.peerId,
+            onStatus: (message) {
+              if (mounted) setState(() => _transferStatus = message);
+            },
           );
-          if (mounted) {
-            setState(() => _transferStatus = udpReachable
-                ? 'Authenticated; direct UDP path confirmed.'
-                : 'Authenticated; using the available TCP/relay path.');
-          }
-          return session;
+          return directSession ?? session;
         },
       );
     } catch (error) {
