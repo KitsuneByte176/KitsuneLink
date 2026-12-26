@@ -36,10 +36,13 @@ public final class RelayInteropServer {
         SSLContext clientContext;
         try {
             context = RelayServer.serverContext(Path.of(args[1]), password);
-            KeyStore trustStore = KeyStore.getInstance("PKCS12");
+            KeyStore keyStore = KeyStore.getInstance("PKCS12");
             try (InputStream in = Files.newInputStream(Path.of(args[1]))) {
-                trustStore.load(in, password);
+                keyStore.load(in, password);
             }
+            KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
+            trustStore.load(null, null);
+            trustStore.setCertificateEntry("relay-test", keyStore.getCertificate("kitsunelink-interop"));
             TrustManagerFactory trust = TrustManagerFactory.getInstance(
                     TrustManagerFactory.getDefaultAlgorithm());
             trust.init(trustStore);
