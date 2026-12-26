@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:kitsunelink_mobile/discovery/lan_discovery.dart';
 import 'package:kitsunelink_mobile/protocol/ltf2_client.dart';
 import 'package:kitsunelink_mobile/protocol/ltf2_transfer_sender.dart';
+import 'package:kitsunelink_mobile/protocol/network_invitation.dart';
+import 'package:kitsunelink_mobile/protocol/rendezvous_client.dart';
+import 'package:kitsunelink_mobile/protocol/signed_peer_announcement.dart';
 import 'package:kitsunelink_mobile/security/secure_identity_store.dart';
 
 void main() => runApp(const KitsuneLinkApp());
@@ -43,6 +46,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
   String _transferStatus = '';
   double? _progress;
   bool _scanning = false;
+  final AnnouncementReplayGuard _announcementReplayGuard = AnnouncementReplayGuard();
 
   @override
   void initState() {
@@ -77,7 +81,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
     }
   }
 
-  Future<void> _connectAndSend(DiscoveredDevice device) async {
+  Future<void> _connectAndSend(DiscoveredDevice device, {Future<Ltf2Session> Function(String, FirstContactApproval)? remoteConnector}) async {
     if (_identity == null || _busyDeviceId != null) return;
     final codeController = TextEditingController();
     String? code;
@@ -138,44 +142,49 @@ class _MobileHomePageState extends State<MobileHomePage> {
 
     Ltf2Session? session;
     try {
-      session = await Ltf2Client.connect(
-        host: device.host,
-        port: device.port,
-        pairingCode: code,
-        identity: _identity!,
-        identityStore: _identityStore,
-        expectedPeerId: device.id,
-        approveFirstContact: ({
-          required String peerId,
-          required String peerName,
-          required String fingerprint,
-        }) async {
-          if (!mounted) return false;
-          return await showDialog<bool>(
-                context: context,
-                barrierDismissible: false,
-                builder: (dialogContext) => AlertDialog(
-                  title: const Text('Verify this desktop'),
-                  content: Text(
-                    'You are pairing with $peerName. Compare this fingerprint '
-                    'with the desktop if it displays one:\n\n$fingerprint\n\n'
-                    'Only approve if this is the computer you intended to connect to.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(dialogContext, false),
-                      child: const Text('Reject'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(dialogContext, true),
-                      child: const Text('Approve identity'),
-                    ),
-                  ],
+      FirstContactApproval approveFirstContact = ({
+        required String peerId,
+        required String peerName,
+        required String fingerprint,
+      }) async {
+        if (!mounted) return false;
+        return await showDialog<bool>(
+              context: context,
+              barrierDismissible: false,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Verify this desktop'),
+                content: Text(
+                  'You are pairing with $peerName. Compare this fingerprint '
+                  'with the desktop if it displays one:\\n\\n$fingerprint\\n\\n'
+                  'Only approve if this is the computer you intended to connect to.',
                 ),
-              ) ??
-              false;
-        },
-      );
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('Reject'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: const Text('Approve identity'),
+                  ),
+                ],
+              ),
+            ) ??
+            false;
+      };
+      if (remoteConnector != null) {
+        session = await remoteConnector(code, approveFirstContact);
+      } else {
+        session = await Ltf2Client.connect(
+          host: device.host,
+          port: device.port,
+          pairingCode: code,
+          identity: _identity!,
+          identityStore: _identityStore,
+          expectedPeerId: device.id,
+          approveFirstContact: approveFirstContact,
+        );
+      }
 
       if (!mounted) return;
       setState(() => _transferStatus = 'Choose files to send to ${device.name}.');
@@ -221,6 +230,91 @@ class _MobileHomePageState extends State<MobileHomePage> {
     } finally {
       await session?.close();
       if (mounted) setState(() => _busyDeviceId = null);
+    }
+  }
+
+  Future<void> _connectRemoteInvite() async {
+    if (_identity == null || _busyDeviceId != null) return;
+    final controller = TextEditingController();
+    final pasted = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Connect across networks'),
+        content: SizedBox(
+          width: 520,
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 3,
+            maxLines: 5,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: 'Paste KitsuneLink invitation',
+              hintText: 'KLI1.…',
+              helperText: 'The invitation expires after five minutes. Your pairing code is entered separately.',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text), child: const Text('Continue')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (pasted == null || pasted.trim().isEmpty || !mounted) return;
+
+    try {
+      final invitation = NetworkInvitation.parse(pasted);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final announcements = await RendezvousClient.fetchVerified(
+        host: invitation.rendezvousHost,
+        port: invitation.rendezvousPort,
+        invitationToken: invitation.token,
+        expectedPeerId: invitation.peerId,
+        pinnedSigningPublicKey: invitation.signingPublicKey,
+        nowEpochMillis: now,
+        replayGuard: _announcementReplayGuard,
+      );
+      if (announcements.isEmpty) {
+        throw const SocketException('No valid signed desktop announcement was found. Ask the desktop to create a fresh invitation.');
+      }
+      if (announcements.length != 1) {
+        throw const FormatException('The invitation returned an unexpected number of desktop announcements.');
+      }
+      final remoteDevice = DiscoveredDevice(
+        id: invitation.peerId,
+        name: 'Remote KitsuneLink desktop',
+        host: invitation.relayHost,
+        port: invitation.relayPort,
+        platform: 'Remote',
+        lastSeen: DateTime.now(),
+      );
+      await _connectAndSend(
+        remoteDevice,
+        remoteConnector: (pairingCode, approve) => Ltf2Client.connectDirectFirst(
+          announcement: announcements.single,
+          expectedPeerId: invitation.peerId,
+          pairingCode: pairingCode,
+          identity: _identity!,
+          identityStore: _identityStore,
+          approveFirstContact: approve,
+          relayHost: invitation.relayHost,
+          relayPort: invitation.relayPort,
+          relayRoomToken: invitation.token,
+          onStatus: (message) {
+            if (mounted) setState(() => _transferStatus = message);
+          },
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.toString();
+          _transferStatus = 'Remote connection did not start.';
+        });
+      }
     }
   }
 
@@ -280,6 +374,11 @@ class _MobileHomePageState extends State<MobileHomePage> {
                   'This phone identity: ${_identity!.deviceId.substring(0, 8)}',
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
+              FilledButton.tonalIcon(
+                onPressed: _identity == null || _busyDeviceId != null ? null : _connectRemoteInvite,
+                icon: const Icon(Icons.public),
+                label: const Text('Connect using internet invitation'),
+              ),
               if (_identity == null && _error == null)
                 const LinearProgressIndicator(),
               if (_error != null)
@@ -305,8 +404,8 @@ class _MobileHomePageState extends State<MobileHomePage> {
                   child: Padding(
                     padding: EdgeInsets.all(16),
                     child: Text(
-                      'No KitsuneLink desktops found yet. Make sure your phone and '
-                      'computer are on the same Wi-Fi network and UDP port 45454 is allowed.',
+                      'No KitsuneLink desktops found on this Wi-Fi. To connect from another network, '
+                      'use the internet invitation button above.',
                     ),
                   ),
                 ),
