@@ -52,7 +52,7 @@ The rendezvous service stores at most two signed announcement envelopes per rand
 - 20 GiB maximum forwarded bytes per room and two-hour maximum room age.
 - No file persistence and no payload inspection.
 - No public hosted relay or rendezvous endpoint is provided by this repository.
-- The Java and Flutter protocol clients exist, but the app UI does not yet provision invitation tokens or automatically orchestrate rendezvous, direct attempts and relay fallback.
+- The desktop Phone page can create a five-minute KLI1 invitation, start its receiving-side relay session, and publish a signed candidate announcement. The Flutter app can paste the invitation, verify the announcement, attempt direct TCP candidates, and fall back to the relay. A real Java desktop ↔ Flutter phone encrypted file transfer still needs an end-to-end integration test on physical devices/networks.
 
 ## Important integration status
 
