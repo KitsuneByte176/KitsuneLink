@@ -30,6 +30,9 @@ void main() {
     );
     expect(decoded.deviceId, identity.deviceId);
     expect(decoded.candidates.single.address, candidate.address);
+    final replay = AnnouncementReplayGuard();
+    expect(replay.accept(decoded, now + 1), isTrue);
+    expect(replay.accept(decoded, now + 2), isFalse);
   });
 
   test('rejects tampered announcements, wrong pins and expired metadata', () async {
