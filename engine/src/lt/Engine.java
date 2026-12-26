@@ -496,6 +496,9 @@ public final class Engine {
                 try (javax.net.ssl.SSLSocket probe = (javax.net.ssl.SSLSocket) tlsContext.getSocketFactory().createSocket()) {
                     probe.connect(new InetSocketAddress(relayHost, relayPort), 10_000);
                     probe.setSoTimeout(10_000);
+                    javax.net.ssl.SSLParameters tlsParameters = probe.getSSLParameters();
+                    tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
+                    probe.setSSLParameters(tlsParameters);
                     probe.setEnabledProtocols(Arrays.stream(probe.getSupportedProtocols())
                             .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
                     probe.startHandshake();
