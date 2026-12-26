@@ -106,6 +106,26 @@ public final class WebRtcDirectTransportProvider implements DirectTransportProvi
             return value;
         }
 
+        @Override public synchronized String restart(String remoteOfferSdp) throws IOException {
+            if (closed.get()) throw new IOException("Direct WebRTC session is closed");
+            if (remoteOfferSdp == null || remoteOfferSdp.isBlank() || remoteOfferSdp.length() > MAX_SDP_CHARS)
+                throw new IOException("Invalid ICE restart offer");
+            try {
+                RTCSessionDescription answer = peer.negotiator()
+                        .answer(new RTCSessionDescription(RTCSdpType.OFFER, remoteOfferSdp), Gathering.COMPLETE)
+                        .get(25, TimeUnit.SECONDS);
+                if (answer == null || answer.sdp == null || answer.sdp.isBlank() ||
+                        answer.sdp.length() > MAX_SDP_CHARS) {
+                    throw new IOException("WebRTC did not produce an ICE restart answer");
+                }
+                return answer.sdp;
+            } catch (IOException failure) {
+                throw failure;
+            } catch (Exception failure) {
+                throw new IOException("Could not complete ICE restart", failure);
+            }
+        }
+
         @Override public void onClosed(Runnable callback) {
             onClosed = callback == null ? () -> { } : callback;
             if (closed.get()) onClosed.run();
