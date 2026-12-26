@@ -32,7 +32,7 @@ The current Java STUN helper starts with RFC 5389 IPv4 XOR-MAPPED-ADDRESS parsin
 
 Direct connectivity requires candidate exchange plus connectivity checks (ICE-style). The implementation must account for host, server-reflexive and IPv6 candidates, simultaneous checks, consent/keepalive, path failure and network changes. Do not implement raw UDP as if it were a reliable LTF2 stream. A reliable ordered data channel is required.
 
-A direct path is best-effort: symmetric NAT, carrier-grade NAT, UDP blocking and restrictive firewalls can prevent it. NET-5 relay fallback is required for dependable coverage across those networks.
+The current NET-4 code provides a bounded simultaneous UDP path probe for exchanged candidates. It confirms reachability only; it does **not** carry file data and is not an LTF2 transport. The next implementation step is an ICE-negotiated reliable ordered data channel (for example WebRTC DataChannel) and Java/Dart interoperability. A direct path is best-effort: symmetric NAT, carrier-grade NAT, UDP blocking and restrictive firewalls can prevent it. NET-5 relay fallback is required for dependable coverage across those networks.
 
 ## Security requirements
 
