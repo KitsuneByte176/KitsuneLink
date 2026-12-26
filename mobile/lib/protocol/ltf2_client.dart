@@ -126,7 +126,9 @@ abstract final class Ltf2Client {
       ..sort((a, b) => a.kind.index.compareTo(b.kind.index));
     if (usable.isEmpty) throw const SocketException('No valid candidate for the expected peer');
     Object? lastConnectFailure;
-    for (final candidate in usable) {
+    // Bound the direct attempt budget. Stale or private candidates must not
+    // delay the relay fallback by multiplying long socket timeouts.
+    for (final candidate in usable.take(4)) {
       onStatus?.call('Trying direct connection to ${candidate.address}:${candidate.port}…');
       Socket socket;
       try {
