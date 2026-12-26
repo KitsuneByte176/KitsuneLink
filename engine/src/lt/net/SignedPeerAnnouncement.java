@@ -115,9 +115,9 @@ public final class SignedPeerAnnouncement {
         if (keyLength < 32 || keyLength > 256) throw new IOException("Invalid signing key length");
         byte[] publicKey = new byte[keyLength]; in.readFully(publicKey);
         if (in.available() != 0) throw new IOException("Trailing signed announcement data");
-        if (expectedDeviceId == null || !expectedDeviceId.equals(deviceId))
+        if (expectedDeviceId != null && !expectedDeviceId.equals(deviceId))
             throw new IOException("Announcement device ID does not match expected peer");
-        if (pinnedSigningKey == null || !MessageDigest.isEqual(pinnedSigningKey, publicKey))
+        if (pinnedSigningKey != null && !MessageDigest.isEqual(pinnedSigningKey, publicKey))
             throw new IOException("Announcement signing key does not match pinned peer identity");
         if (issued > nowEpochMillis + 30_000 || expires <= nowEpochMillis
                 || expires <= issued || expires - issued > MAX_LIFETIME_MILLIS)
@@ -132,6 +132,17 @@ public final class SignedPeerAnnouncement {
         verifier.initVerify(key); verifier.update(canonical);
         if (!verifier.verify(signature)) throw new IOException("Announcement signature is invalid");
         return new SignedPeerAnnouncement(deviceId, issued, expires, nonce, candidates, publicKey, signature);
+    }
+
+    /**
+     * Verifies the signature and lifetime of a rendezvous envelope without
+     * asserting that its key belongs to a previously trusted peer. Callers may
+     * use its candidates only for bounded diagnostics; never authorize LTF2 or
+     * a file transfer from this result. Identity trust still comes from LTF2.
+     */
+    public static SignedPeerAnnouncement decodeAndVerifySelfSigned(byte[] encoded, long nowEpochMillis)
+            throws IOException, GeneralSecurityException {
+        return decodeAndVerify(encoded, null, null, nowEpochMillis);
     }
 
     private static void validateCandidates(String id, List<PeerCandidate> candidates, long now) {
