@@ -53,6 +53,9 @@ public final class WebRtcDirectTransportProvider implements DirectTransportProvi
                     CompletableFuture.runAsync(session::close);
                 }
             });
+            CompletableFuture.delayedExecutor(60, TimeUnit.SECONDS).execute(() -> {
+                if (peer.state() != PeerState.CONNECTED) session.close();
+            });
             peer.onChannel(channel -> {
                 if (!"kitsunelink-ltf2".equals(channel.label())) {
                     channel.close();
