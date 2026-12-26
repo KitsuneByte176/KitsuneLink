@@ -49,7 +49,8 @@ void main() {
       )],
       nowEpochMillis: now,
     );
-    final bytes = announcement.encode()..[bytes.length - 1] ^= 1;
+    final bytes = announcement.encode();
+    bytes[bytes.length - 1] ^= 1;
     await expectLater(
       SignedPeerAnnouncement.decodeAndVerify(
         encoded: bytes,
