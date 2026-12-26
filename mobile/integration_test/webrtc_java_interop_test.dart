@@ -25,10 +25,11 @@ void main() {
       );
       final identityStore = SecureIdentityStore(_MemorySecretStore());
       Ltf2Session? session;
+      Ltf2Session? signalingSession;
       final statuses = <String>[];
       final temp = await Directory.systemTemp.createTemp('kitsunelink-webrtc-interop-');
       try {
-        final signalingSession = await Ltf2Client.connect(
+        signalingSession = await Ltf2Client.connect(
           host: '127.0.0.1',
           port: port,
           pairingCode: pairingCode,
@@ -84,6 +85,7 @@ void main() {
         );
       } finally {
         await session?.close();
+        await signalingSession?.close();
         await temp.delete(recursive: true);
       }
     },
