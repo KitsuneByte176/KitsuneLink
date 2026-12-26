@@ -137,8 +137,9 @@ abstract final class WebRtcDirectConnector {
       }
 
       var restartInProgress = false;
+      var signalingClosing = false;
       Future<void> restartIce() async {
-        if (restartInProgress) return;
+        if (signalingClosing || restartInProgress) return;
         restartInProgress = true;
         try {
           onStatus?.call('Network changed; rebuilding the direct ICE path…');
@@ -184,6 +185,7 @@ abstract final class WebRtcDirectConnector {
         }
       });
       directSession.addCloseCallback(() async {
+        signalingClosing = true;
         keepaliveTimer?.cancel();
         // Do not let a keepalive read race with the first fallback transfer request.
         await signalingTail;
