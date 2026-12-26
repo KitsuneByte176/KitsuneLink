@@ -34,6 +34,8 @@ jobs:
               if permission not in s:
                   s = s.replace('<application', permission + '\\n    <application', 1)
           s = s.replace('android:allowBackup="true"', 'android:allowBackup="false"')
+          if 'android:allowBackup=' not in s:
+              s = s.replace('<application', '<application\\n        android:allowBackup="false"', 1)
           p.write_text(s)
           PY
       - name: Generate KitsuneLink app icons
