@@ -199,10 +199,12 @@ abstract final class WebRtcDirectConnector {
         onStatus?.call('Direct WebRTC channel dropped during setup; keeping the authenticated TCP/relay path.');
         return null;
       }
+      // Before the data channel opens, this error can only be from the
+      // authenticated signaling/control path itself. It is not a usable
+      // fallback, so surface the failure rather than returning a dead session.
       try { await peer?.close(); } catch (_) { }
       try { await peer?.dispose(); } catch (_) { }
-      onStatus?.call('Direct WebRTC path unavailable; keeping TCP/relay connection.');
-      return null;
+      rethrow;
     } catch (error) {
       if (channelOpened) {
         transport?.abort();
