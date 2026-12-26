@@ -36,7 +36,6 @@ for test in \
   lt.UiLinkRegression \
   lt.ContextMenuRegression \
   lt.features.PhoneFeatureRegression \
-  lt.features.SyncEndToEndRegression \
   lt.net.SecureChannelOneTimePairingRegression \
   lt.net.StunClientRegression \
   lt.net.StunCandidateGathererRegression \
@@ -45,7 +44,8 @@ for test in \
   lt.net.SignedPeerAnnouncementRegression \
   lt.net.RelayServerRegression \
   lt.net.RendezvousServerRegression \
-  lt.net.NetworkInvitationRegression; do
+  lt.net.NetworkInvitationRegression \
+  lt.features.SyncEndToEndRegression; do
   echo "==> $test"
   java -cp "$OUT" "$test"
 done
