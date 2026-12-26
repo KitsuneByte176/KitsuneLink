@@ -46,7 +46,7 @@ public final class RelayPeerTransport implements PeerTransport {
         Objects.requireNonNull(socket, "socket");
         if (roomToken == null || roomToken.length != 32) throw new IllegalArgumentException("Relay room token must be 32 bytes");
         if (role < 0 || role > 1) throw new IllegalArgumentException("Relay role must be 0 or 1");
-        if (timeoutMillis < 100 || timeoutMillis > 120_000) throw new IllegalArgumentException("Invalid relay timeout");
+        if (timeoutMillis < 100 || timeoutMillis > 300_000) throw new IllegalArgumentException("Invalid relay timeout");
         socket.setSoTimeout(timeoutMillis);
         BufferedOutputStream bufferedOutput = new BufferedOutputStream(socket.getOutputStream());
         BufferedInputStream bufferedInput = new BufferedInputStream(socket.getInputStream());
