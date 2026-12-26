@@ -46,7 +46,7 @@ jobs:
           TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           CODE=ABCDE12345
           java -cp build/relay-interop lt.net.RelayInteropServer 45459 \
-            build/relay-interop/test.p12 changeit "$TOKEN" "$CODE" \
+            build/relay-interop/test.p12 changeit "$TOKEN" "$CODE" build/relay-interop \
             > build/relay-interop/server.log 2>&1 &
           SERVER_PID=$!
           cleanup() { kill "$SERVER_PID" 2>/dev/null || true; }
@@ -70,6 +70,7 @@ jobs:
           KITSUNELINK_RELAY_TOKEN="$TOKEN" \
           KITSUNELINK_PAIRING_CODE="$CODE" \
           KITSUNELINK_RELAY_CERT=../build/relay-interop/test-cert.pem \
+          KITSUNELINK_INVITATION_FILE=../build/relay-interop/invitation.txt \
             flutter test test/relay_java_interop_test.dart --reporter expanded
           cd ..
           wait "$SERVER_PID"
