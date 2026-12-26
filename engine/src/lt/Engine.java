@@ -498,8 +498,9 @@ public final class Engine {
         registerOp("network.webrtc.keepalive", (session, req) -> {
             if (!session.ch.encrypted)
                 throw new IOException("WebRTC signaling keepalive requires encryption");
-            if (!webRtcDirectSessions.containsKey(session.ch.peerId))
-                throw new IOException("No direct WebRTC session is active");
+            // Keep the authenticated fallback signaling session alive even if
+            // the direct data channel has already failed; the phone may resume
+            // its interrupted transfer over this same session.
             session.ch.sendJson(Json.map("ok", true, "op", "network.webrtc.keepalive"));
         });
         registerOp("network.webrtc.restart", (session, req) -> {
