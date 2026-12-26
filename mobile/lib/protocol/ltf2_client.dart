@@ -51,6 +51,17 @@ class SocketLtf2ByteTransport implements Ltf2ByteTransport {
   @override void abort() => socket.destroy();
 }
 
+/// TLS-backed ordered byte stream for the optional opaque relay.
+class SecureSocketLtf2ByteTransport implements Ltf2ByteTransport {
+  SecureSocketLtf2ByteTransport(this.socket);
+  final SecureSocket socket;
+  @override Stream<List<int>> get input => socket;
+  @override void add(List<int> bytes) => socket.add(bytes);
+  @override Future<void> flush() => socket.flush();
+  @override Future<void> close() => socket.close();
+  @override void abort() => socket.destroy();
+}
+
 /// Client-side LTF2 handshake. A first-contact key is pinned only after the
 /// server proves possession by signing the authenticated transcript.
 abstract final class Ltf2Client {
@@ -83,6 +94,55 @@ abstract final class Ltf2Client {
     );
   }
 
+  /// Joins a relay room as the initiating/mobile peer (role 0). The TLS
+  /// certificate is validated by the supplied/default platform trust context.
+  static Future<Ltf2Session> connectRelay({
+    required String relayHost,
+    required int relayPort,
+    required List<int> roomToken,
+    SecurityContext? securityContext,
+    required String pairingCode,
+    required MobileIdentity identity,
+    required SecureIdentityStore identityStore,
+    required FirstContactApproval approveFirstContact,
+    String? expectedPeerId,
+    String deviceName = 'KitsuneLink Mobile',
+  }) async {
+    if (relayHost.isEmpty || relayPort < 1 || relayPort > 65535 ||
+        roomToken.length != 32) {
+      throw ArgumentError('Invalid relay endpoint or 32-byte room token');
+    }
+    final socket = await SecureSocket.connect(
+      relayHost,
+      relayPort,
+      context: securityContext,
+      timeout: const Duration(seconds: 15),
+    );
+    final transport = SecureSocketLtf2ByteTransport(socket);
+    final reader = _SocketReader(transport.input);
+    try {
+      transport.add([...utf8.encode('KLR1'), 0, ...roomToken]);
+      await transport.flush();
+      final status = (await reader.readExact(1)).single;
+      if (status != 0) {
+        throw const Ltf2AuthenticationException('The relay room is unavailable or already used.');
+      }
+      return _connectUsingReader(
+        transport: transport,
+        reader: reader,
+        pairingCode: pairingCode,
+        identity: identity,
+        identityStore: identityStore,
+        approveFirstContact: approveFirstContact,
+        expectedPeerId: expectedPeerId,
+        deviceName: deviceName,
+      );
+    } catch (_) {
+      transport.abort();
+      rethrow;
+    }
+  }
+
   static Future<Ltf2Session> connectOverTransport({
     required Ltf2ByteTransport transport,
     required String pairingCode,
@@ -91,8 +151,29 @@ abstract final class Ltf2Client {
     required FirstContactApproval approveFirstContact,
     String? expectedPeerId,
     String deviceName = 'KitsuneLink Mobile',
+  }) {
+    return _connectUsingReader(
+      transport: transport,
+      reader: _SocketReader(transport.input),
+      pairingCode: pairingCode,
+      identity: identity,
+      identityStore: identityStore,
+      approveFirstContact: approveFirstContact,
+      expectedPeerId: expectedPeerId,
+      deviceName: deviceName,
+    );
+  }
+
+  static Future<Ltf2Session> _connectUsingReader({
+    required Ltf2ByteTransport transport,
+    required _SocketReader reader,
+    required String pairingCode,
+    required MobileIdentity identity,
+    required SecureIdentityStore identityStore,
+    required FirstContactApproval approveFirstContact,
+    String? expectedPeerId,
+    String deviceName = 'KitsuneLink Mobile',
   }) async {
-    final reader = _SocketReader(transport.input);
     try {
       final ephemeral = await Ltf2Crypto.createEphemeralX25519();
       final signingPair = await Ltf2Crypto.signingKeyPairFromSeed(identity.signingSeed);
