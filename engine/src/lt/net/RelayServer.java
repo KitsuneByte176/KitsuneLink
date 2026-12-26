@@ -27,6 +27,8 @@ public final class RelayServer implements AutoCloseable {
     private static final byte[] MAGIC = {'K','L','R','1'};
     private static final int TOKEN_BYTES = 32;
     private static final int MAX_ROOMS = 128;
+    private static final int MAX_CONSUMED_TOKENS = 4096;
+    private static final long TOKEN_REPLAY_WINDOW_MILLIS = 10 * 60 * 1000L;
     private static final long MAX_ROOM_BYTES = 20L * 1024 * 1024 * 1024;
     private static final long MAX_ROOM_MILLIS = 2L * 60 * 60 * 1000;
     private static final int HANDSHAKE_TIMEOUT_MS = 5 * 60_000;
@@ -34,6 +36,9 @@ public final class RelayServer implements AutoCloseable {
 
     private final ServerSocket listener;
     private final ConcurrentHashMap<String, Room> rooms = new ConcurrentHashMap<>();
+    // Retain recently consumed room capabilities after a room closes so a captured
+    // five-minute invitation cannot be replayed to create a second relay session.
+    private final LinkedHashMap<String, Long> consumedTokens = new LinkedHashMap<>();
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
             8, 32, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64),
             r -> { Thread t = new Thread(r, "kitsunelink-relay"); t.setDaemon(true); return t; },
@@ -134,11 +139,16 @@ public final class RelayServer implements AutoCloseable {
             Arrays.fill(token, (byte) 0);
 
             synchronized (rooms) {
+                long now = System.currentTimeMillis();
+                consumedTokens.entrySet().removeIf(entry -> entry.getValue() <= now);
                 room = rooms.get(roomKey);
                 if (room == null) {
-                    if (rooms.size() >= MAX_ROOMS) {
+                    if (consumedTokens.containsKey(roomKey) ||
+                            rooms.size() >= MAX_ROOMS ||
+                            consumedTokens.size() >= MAX_CONSUMED_TOKENS) {
                         output.writeByte(2); output.flush(); return;
                     }
+                    consumedTokens.put(roomKey, now + TOKEN_REPLAY_WINDOW_MILLIS);
                     room = new Room(roomKey);
                     rooms.put(roomKey, room);
                 }
