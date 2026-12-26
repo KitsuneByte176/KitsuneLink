@@ -14,6 +14,8 @@ public final class PeerCandidateRegression {
                 "port",1234,"expiresAt",now+60_000), now), "hostname candidate accepted");
         reject(() -> PeerCandidate.fromMap(Map.of("deviceId","x","kind","host","address","192.0.2.1",
                 "port",1234,"expiresAt",now+11*60_000L), now), "long-lived candidate accepted");
+        reject(() -> new PeerCandidate("x", PeerCandidate.Kind.HOST, "fe80::1%eth0", 1234, now + 60_000),
+                "interface-scoped IPv6 candidate accepted");
         System.out.println("PeerCandidateRegression: PASS");
     }
     private static void reject(Runnable action, String message) {
