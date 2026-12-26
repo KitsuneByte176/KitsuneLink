@@ -28,7 +28,6 @@ abstract final class WebRtcDirectConnector {
     void Function(String status)? onStatus,
   }) async {
     RTCPeerConnection? peer;
-    RTCDataChannel? channel;
     WebRtcDataChannelLtf2Transport? transport;
     Timer? keepaliveTimer;
     var channelOpened = false;
@@ -45,7 +44,6 @@ abstract final class WebRtcDirectConnector {
         _channelLabel,
         RTCDataChannelInit()..ordered = true,
       );
-      channel = dataChannel;
       final opened = Completer<void>();
       dataChannel.onDataChannelState = (state) {
         if (state == RTCDataChannelState.RTCDataChannelOpen && !opened.isCompleted) {
@@ -53,7 +51,7 @@ abstract final class WebRtcDirectConnector {
         } else if (state == RTCDataChannelState.RTCDataChannelClosed &&
             !opened.isCompleted) {
           opened.completeError(StateError('WebRTC data channel closed before opening'));
-        };
+        }
       };
       if (dataChannel.state == RTCDataChannelState.RTCDataChannelOpen) {
         opened.complete();
