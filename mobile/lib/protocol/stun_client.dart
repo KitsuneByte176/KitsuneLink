@@ -112,7 +112,7 @@ abstract final class StunClient {
         if (family == 1 && length == 8) {
           final bytes = List<int>.generate(4, (i) =>
               packet[value + 4 + i] ^ ((_magicCookie >> (24 - 8 * i)) & 255));
-          return StunEndpoint(InternetAddress.fromRawAddress(bytes), mappedPort);
+          return StunEndpoint(InternetAddress.fromRawAddress(Uint8List.fromList(bytes)), mappedPort);
         }
         if (family == 2 && length == 20) {
           final mask = <int>[
