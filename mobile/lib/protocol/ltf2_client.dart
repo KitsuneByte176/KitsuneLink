@@ -10,6 +10,7 @@ import '../security/secure_identity_store.dart';
 import 'ltf2.dart';
 import 'ltf2_crypto.dart';
 import 'ltf2_wire.dart';
+import 'signed_peer_announcement.dart';
 
 typedef FirstContactApproval = Future<bool> Function({
   required String peerId,
@@ -92,6 +93,82 @@ abstract final class Ltf2Client {
       expectedPeerId: expectedPeerId,
       deviceName: deviceName,
     );
+  }
+
+  /// Tries signed, unexpired direct TCP candidates first. Relay is attempted
+  /// only when every direct TCP socket connection fails; authentication
+  /// failures after a direct socket connects are never silently downgraded.
+  static Future<Ltf2Session> connectDirectFirst({
+    required List<PeerCandidate> candidates,
+    required String expectedPeerId,
+    required String pairingCode,
+    required MobileIdentity identity,
+    required SecureIdentityStore identityStore,
+    required FirstContactApproval approveFirstContact,
+    required String relayHost,
+    required int relayPort,
+    required List<int> relayRoomToken,
+    SecurityContext? relaySecurityContext,
+    void Function(String status)? onStatus,
+    String deviceName = 'KitsuneLink Mobile',
+  }) async {
+    if (candidates.isEmpty || candidates.length > SignedPeerAnnouncement.maxCandidates) {
+      throw ArgumentError('Provide 1..16 signed peer candidates');
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final usable = candidates.where((candidate) {
+      candidate.validate(now);
+      return candidate.deviceId == expectedPeerId;
+    }).toList()
+      ..sort((a, b) => a.kind.index.compareTo(b.kind.index));
+    if (usable.isEmpty) throw const SocketException('No valid candidate for the expected peer');
+    Object? lastConnectFailure;
+    for (final candidate in usable) {
+      onStatus?.call('Trying direct connection to ${candidate.address}:${candidate.port}…');
+      Socket socket;
+      try {
+        socket = await Socket.connect(
+          candidate.address,
+          candidate.port,
+          timeout: const Duration(seconds: 4),
+        );
+      } on SocketException catch (error) {
+        lastConnectFailure = error;
+        continue;
+      } on TimeoutException catch (error) {
+        lastConnectFailure = error;
+        continue;
+      }
+      // A TCP peer answered. From here on, a failed LTF2 authentication must
+      // be surfaced rather than trying a different route and masking attacks.
+      onStatus?.call('Direct path reached; authenticating KitsuneLink identity…');
+      return connectOverTransport(
+        transport: SocketLtf2ByteTransport(socket),
+        pairingCode: pairingCode,
+        identity: identity,
+        identityStore: identityStore,
+        approveFirstContact: approveFirstContact,
+        expectedPeerId: expectedPeerId,
+        deviceName: deviceName,
+      );
+    }
+    onStatus?.call('Direct paths failed; trying the encrypted relay…');
+    try {
+      return await connectRelay(
+        relayHost: relayHost,
+        relayPort: relayPort,
+        roomToken: relayRoomToken,
+        securityContext: relaySecurityContext,
+        pairingCode: pairingCode,
+        identity: identity,
+        identityStore: identityStore,
+        approveFirstContact: approveFirstContact,
+        expectedPeerId: expectedPeerId,
+        deviceName: deviceName,
+      );
+    } catch (relayFailure) {
+      throw SocketException('Direct connection failed ($lastConnectFailure); relay fallback failed ($relayFailure)');
+    }
   }
 
   /// Joins a relay room as the initiating/mobile peer (role 0). The TLS
