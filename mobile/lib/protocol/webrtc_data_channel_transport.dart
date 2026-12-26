@@ -41,7 +41,7 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
     };
     channel.onDataChannelState = (RTCDataChannelState state) {
       final name = state.toString().toLowerCase();
-      if (name.contains('closed')) _finishInput();
+      if (name.contains('closed')) abort();
     };
   }
 
