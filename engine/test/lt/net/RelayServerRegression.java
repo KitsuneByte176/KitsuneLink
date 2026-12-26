@@ -39,6 +39,9 @@ public final class RelayServerRegression {
                     throw new AssertionError("reverse relay stream mismatch");
                 if (!Arrays.equals(receiver.get(10, TimeUnit.SECONDS), new byte[]{1,2,3,4,5}))
                     throw new AssertionError("forward relay stream mismatch");
+                long roomDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                while (relay.activeRoomCount() != 0 && System.nanoTime() < roomDeadline) Thread.sleep(10);
+                if (relay.activeRoomCount() != 0) throw new AssertionError("relay room did not close after both peers disconnected");
                 try (Socket replay = new Socket("127.0.0.1", listener.getLocalPort())) {
                     try {
                         RelayPeerTransport.connect(replay, token, 0, 5000);
