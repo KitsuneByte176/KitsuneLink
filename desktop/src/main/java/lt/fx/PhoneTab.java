@@ -165,7 +165,7 @@ final class PhoneTab extends VBox {
             TextArea text = new TextArea(invite);
             text.setEditable(false); text.setWrapText(true); text.setPrefRowCount(4);
             String fingerprint = String.valueOf(result.getOrDefault("fingerprint", "Unavailable"));
-            Label note = DesktopTabs.muted("Share this invitation with your phone. It expires in five minutes and contains no pairing code. Enter the desktop pairing code separately. Before approving on the phone, compare its displayed fingerprint with this desktop fingerprint:\n" + fingerprint + "\\nKeep the invitation private.");
+            Label note = DesktopTabs.muted("Share this invitation with your phone. It expires in five minutes and contains no pairing code. Enter the desktop pairing code separately. Before approving on the phone, compare its displayed fingerprint with this desktop fingerprint:\n" + fingerprint + "\nKeep the invitation private.");
             Button copy = DesktopTabs.button("Copy invitation", () -> {
                 ClipboardContent content = new ClipboardContent();
                 content.putString(invite);
