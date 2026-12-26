@@ -1,0 +1,46 @@
+# Optional KitsuneLink relay (NET-5 foundation)
+
+The relay is an optional self-hosted TLS service. It is not a file-storage service: it pairs two clients holding the same random 32-byte room token and forwards their byte streams without interpreting LTF2 frames. The LTF2 pairing handshake and encryption remain end-to-end between the devices.
+
+## Build
+
+From the repository root with Java 17 or newer:
+
+```bash
+mkdir -p build/relay
+javac --release 17 -d build/relay $(find engine/src -name '*.java')
+```
+
+## Create a TLS certificate
+
+For a public deployment, use a certificate issued by a trusted CA for the relay DNS name. A self-signed certificate is suitable only for local testing, and every client must explicitly trust that certificate.
+
+Example test keystore:
+
+```bash
+keytool -genkeypair -alias kitsunelink-relay -keyalg RSA -keysize 3072 \
+  -validity 365 -storetype PKCS12 -keystore relay.p12 \
+  -dname "CN=relay.example.test" -ext "SAN=dns:relay.example.test"
+```
+
+## Run
+
+```bash
+java -cp build/relay lt.net.RelayServer relay.p12 'CHANGE-THIS-KEYSTORE-PASSWORD' 45457
+```
+
+Expose only the configured TLS port through the host firewall. Do not expose the keystore or its password. Use a process supervisor and keep the JRE patched. The server currently has in-memory rooms only; restart drops all active rooms.
+
+## Current limits
+
+- TLS 1.2/1.3 listener; clients must validate the relay certificate.
+- 128 simultaneous rooms maximum.
+- Two peers per room, with distinct roles.
+- 30-second pairing wait, 120-second idle timeout.
+- 20 GiB maximum forwarded bytes per room and two-hour maximum room age.
+- No file persistence and no payload inspection.
+- No public hosted relay is provided by this repository.
+
+## Important integration status
+
+The Java relay server, Java `PeerTransport` client adapter, and loopback forwarding regression are the first NET-5 implementation slice. The desktop session acceptor, mobile `Ltf2Session`, invitation/room-token UI, automatic direct-first selection and a real Java↔Flutter TLS relay transfer are not yet integrated. Therefore this document is a deployment guide for the relay foundation, not a claim that cross-network transfers are already available in the app.
