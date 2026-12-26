@@ -34,15 +34,7 @@ final class ThemeManager {
     static String accentStylesheet(String requested) {
         String accent = requested == null ? "#168F83" : requested.trim();
         if (!accent.matches("#[0-9a-fA-F]{6}")) accent = "#168F83";
-        String css = ".root { -fx-accent: " + accent + "; -fx-focus-color: " + accent + "; -fx-faint-focus-color: derive(" + accent + ", 82%); }\n"
-                + ".button:default, .button.primary-action, .primary-action { -fx-background-color: " + accent + "; -fx-border-color: " + accent + "; }\n"
-                + ".button:default:hover, .button.primary-action:hover, .primary-action:hover { -fx-background-color: derive(" + accent + ", 12%); }\n"
-                + ".nav-button-selected, .table-row-cell:selected { -fx-background-color: derive(" + accent + ", 82%); -fx-border-color: derive(" + accent + ", 58%); }\n"
-                + ".nav-button-selected { -fx-text-fill: derive(" + accent + ", -35%); }\n"
-                + ".brand-mark { -fx-background-color: linear-gradient(to bottom right, derive(" + accent + ", 22%), " + accent + "); }\n"
-                + ".pairing-code, .metric-value, .hyperlink { -fx-text-fill: " + accent + "; }\n"
-                + ".progress-bar .bar, .check-box:selected .box { -fx-background-color: " + accent + "; -fx-border-color: " + accent + "; }\n"
-                + ".text-field:focused, .text-area:focused, .combo-box:focused, .button:focused { -fx-border-color: " + accent + "; }\n";
+        String css = ".root { -fx-accent: " + accent + "; -fx-focus-color: " + accent + "; -fx-faint-focus-color: derive(" + accent + ", -60%); }\n";
         try {
             Path dir = Path.of(System.getProperty("user.home", "."), ".kitsunelink");
             Files.createDirectories(dir);

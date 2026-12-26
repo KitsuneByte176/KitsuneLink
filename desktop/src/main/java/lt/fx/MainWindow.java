@@ -31,6 +31,7 @@ public final class MainWindow {
     private final Label status = new Label("Connecting to your devices…");
     private final Label networkStatus = new Label("Connecting");
     private final VBox navigation = new VBox(5);
+    private final java.util.List<Label> groupCaptions = new java.util.ArrayList<>();
     private final Label navCaption = new Label("WORKSPACE");
     private final Label localLabel = new Label("LOCAL NETWORK");
     private final Label privacy = new Label("Private · Encrypted");
@@ -82,7 +83,7 @@ public final class MainWindow {
         Label mark = new Label("⇄"); mark.getStyleClass().add("brand-mark");
         VBox branding = new VBox(2);
         Label title = new Label("KitsuneLink"); title.getStyleClass().add("app-title");
-        Label subtitle = new Label("Fast, private transfers across your local network"); subtitle.getStyleClass().add("subtitle");
+        Label subtitle = new Label("Private, encrypted transfers on your network"); subtitle.getStyleClass().add("subtitle");
         branding.getChildren().addAll(title, subtitle);
         Region spacer = new Region(); HBox.setHgrow(spacer, Priority.ALWAYS);
         networkStatus.getStyleClass().add("network-pill");
@@ -113,10 +114,18 @@ public final class MainWindow {
         navigation.setPrefWidth(218);
         navCaption.getStyleClass().add("nav-caption");
         navigation.getChildren().add(navCaption);
-        pages.forEach((name, node) -> {
-            Button b = navButtons.get(name);
-            navigation.getChildren().add(b);
-        });
+        String[][] groups = {
+            {null, "Dashboard", "Devices", "Transfers", "History"},
+            {"TOOLS", "Browse", "Clipboard", "Phone", "My shares", "Sync"},
+            {"SYSTEM", "Settings", "Diagnostics"}};
+        for (String[] group : groups) {
+            if (group[0] != null) {
+                Label cap = new Label(group[0]); cap.getStyleClass().add("nav-caption");
+                groupCaptions.add(cap);
+                navigation.getChildren().add(cap);
+            }
+            for (int i = 1; i < group.length; i++) navigation.getChildren().add(navButtons.get(group[i]));
+        }
         Region navSpacer = new Region(); VBox.setVgrow(navSpacer, Priority.ALWAYS);
         localLabel.getStyleClass().add("nav-caption");
         privacy.getStyleClass().add("sidebar-footnote");
@@ -195,6 +204,7 @@ public final class MainWindow {
         localLabel.setVisible(!compact); localLabel.setManaged(!compact);
         privacy.setVisible(!compact); privacy.setManaged(!compact);
         navDivider.setVisible(!compact); navDivider.setManaged(!compact);
+        for (Label cap : groupCaptions) { cap.setVisible(!compact); cap.setManaged(!compact); }
         navButtons.forEach((name, button) -> {
             compactNav = compact;
             button.setText(navText(name));
@@ -327,7 +337,10 @@ public final class MainWindow {
         scene.getStylesheets().clear();
         String resolved = ThemeManager.resolve(themeChoice);
         String css = "/lt/fx/" + ("light".equals(resolved) ? "light.css" : "black".equals(resolved) ? "black.css" : "fox".equals(resolved) ? "fox.css" : "dark.css");
+        String pal = "/lt/fx/pal-" + ("light".equals(resolved) ? "light" : "black".equals(resolved) ? "black" : "fox".equals(resolved) ? "fox" : "dark") + ".css";
         scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource(css)).toExternalForm());
+        scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource(pal)).toExternalForm());
+        scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource("/lt/fx/design.css")).toExternalForm());
         String accentCss = ThemeManager.accentStylesheet(safeAccent);
         if (accentCss != null) scene.getStylesheets().add(accentCss);
     }

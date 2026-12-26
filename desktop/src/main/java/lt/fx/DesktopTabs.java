@@ -125,8 +125,8 @@ final class DesktopTabs {
         DashboardTab(MainWindow win) {
             this.win = win;
             setSpacing(14); setPadding(new Insets(22, 24, 22, 24)); getStyleClass().add("tab-page");
-            Label heading = sectionTitle("Your device workspace"); heading.getStyleClass().add("page-title");
-            Label intro = muted("A live overview of trusted devices, transfers and synchronisation on this local network.");
+            Label heading = sectionTitle(greeting()); heading.getStyleClass().add("page-title");
+            Label intro = muted("Everything on your local network, at a glance — devices, transfers and sync.");
 
             FlowPane metrics = new FlowPane(14, 14);
             metrics.getStyleClass().add("metric-grid");
@@ -191,7 +191,7 @@ final class DesktopTabs {
             recentHeading.getChildren().add(button("View history", () -> win.showTab("History")));
             VBox heroCopy = new VBox(7, heading, intro);
             Label mascot = new Label("🦊");
-            mascot.setStyle("-fx-font-size: 46px; -fx-padding: 8px 14px; -fx-background-radius: 18px; -fx-background-color: rgba(255,155,66,0.12);");
+            mascot.setStyle("-fx-font-size: 44px; -fx-padding: 10px 16px; -fx-background-radius: 20px; -fx-background-color: rgba(255,255,255,0.10);");
             mascot.setTooltip(new Tooltip("A little KitsuneLink secret…"));
             mascot.setOnMouseClicked(event -> {
                 mascotClicks++;
@@ -223,6 +223,11 @@ final class DesktopTabs {
                 panel.setMaxWidth(640);
             }
             getChildren().addAll(hero, metrics, actions, activityPanels);
+        }
+
+        private static String greeting() {
+            int h = java.time.LocalTime.now().getHour();
+            return h < 5 ? "Working late?" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
         }
 
         private void openSelectedActivity() {
