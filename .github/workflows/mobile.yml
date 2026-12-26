@@ -26,6 +26,24 @@ jobs:
       - name: Generate Android and iOS platform projects
         working-directory: mobile
         run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
+      - name: Set Android compile SDK to API 36
+        working-directory: mobile
+        run: |
+          yes | sdkmanager "platforms;android-36"
+          python - <<'PY'
+          from pathlib import Path
+          candidates = [Path('android/app/build.gradle'), Path('android/app/build.gradle.kts')]
+          for gradle in candidates:
+              if not gradle.exists():
+                  continue
+              source = gradle.read_text()
+              updated = source.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 36')
+              updated = updated.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 36')
+              updated = updated.replace('compileSdkVersion = flutter.compileSdkVersion', 'compileSdkVersion = 36')
+              if updated == source:
+                  raise SystemExit(f'Could not locate Flutter compileSdk setting in {gradle}')
+              gradle.write_text(updated)
+          PY
       - name: Add Android local-network permissions
         working-directory: mobile
         run: |
