@@ -26,7 +26,7 @@ The initial design must support manual invitation exchange so a central director
 
 STUN Binding is used only to learn a server-reflexive UDP endpoint. A successful STUN response does not prove that a peer-to-peer path can be established and does not reveal all NAT filtering behavior. Use multiple configured STUN servers, short timeouts and bounded retries. Never treat a STUN endpoint as a device identity.
 
-The current Java STUN helper starts with RFC 5389 IPv4 XOR-MAPPED-ADDRESS parsing. IPv6 support and broader RFC 8489 behavior must be completed and tested before claiming full dual-stack support.
+The Java STUN helper parses RFC 5389 XOR-MAPPED-ADDRESS for IPv4 and IPv6 and validates the transaction ID and response source. Broader RFC 8489 attributes, alternate-server behavior and live-provider interoperability still require testing before claiming complete STUN coverage.
 
 ## Direct connectivity (NET-4)
 
@@ -45,6 +45,10 @@ The current NET-4 code provides a bounded simultaneous UDP path probe for exchan
 - Signalling metadata is not a pairing credential and must never replace the authenticated LTF2 handshake.
 - Bound connection attempts, packet sizes, candidate counts, retries and memory.
 - Avoid logging pairing codes, private keys, file contents or full invitation secrets.
+
+## NET-5 relay fallback status
+
+Relay fallback is not implemented yet. It must be an optional, self-hostable service that forwards opaque LTF2-encrypted bytes only, has bounded room lifetime/peer count/bandwidth, and never receives pairing secrets or file contents in plaintext. Direct connectivity must remain preferred. The relay deployment should be replaceable and should not be a mandatory paid KitsuneLink dependency. A relay transport cannot be marked complete until a two-client end-to-end transfer test passes.
 
 ## NET-6 security implementation
 
