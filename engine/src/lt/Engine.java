@@ -245,7 +245,7 @@ public final class Engine {
                 try {
                     envelopes = RendezvousClient.fetchTls(host, port, token,
                             javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 1500);
-                } catch (IOException unavailable) {
+                } catch (Exception unavailable) {
                     try { Thread.sleep(500); }
                     catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
                     continue;
