@@ -62,6 +62,48 @@ public final class UdpPathProbe {
         }
     }
 
+    /**
+     * Bounded responder for a published server-reflexive endpoint. It echoes
+     * only small, well-formed KLP1 requests and applies a global response cap.
+     * Closing the socket or reaching the candidate expiry stops the loop.
+     */
+    public static void serve(DatagramSocket socket, long expiresAtEpochMillis) throws IOException {
+        if (socket == null || socket.isClosed() || !socket.isBound())
+            throw new IllegalArgumentException("A bound UDP socket is required");
+        if (expiresAtEpochMillis <= System.currentTimeMillis())
+            throw new IllegalArgumentException("A future candidate expiry is required");
+        int previousTimeout = socket.getSoTimeout();
+        long lastReplyNanos = 0;
+        int replies = 0;
+        try {
+            socket.setSoTimeout(250);
+            while (!socket.isClosed() && System.currentTimeMillis() < expiresAtEpochMillis && replies < 6000) {
+                byte[] buffer = new byte[64];
+                DatagramPacket received = new DatagramPacket(buffer, buffer.length);
+                try {
+                    socket.receive(received);
+                } catch (SocketTimeoutException tick) {
+                    continue;
+                } catch (java.net.SocketException closed) {
+                    if (socket.isClosed()) return;
+                    throw closed;
+                }
+                if (received.getLength() != PACKET_SIZE || !hasMagic(received.getData()) ||
+                        (received.getData()[4] & 0xff) != REQUEST) continue;
+                long now = System.nanoTime();
+                if (lastReplyNanos != 0 && now - lastReplyNanos < 40_000_000L) continue; // max 25 replies/s
+                byte[] token = Arrays.copyOfRange(received.getData(), 5, PACKET_SIZE);
+                byte[] response = packet(RESPONSE, token);
+                socket.send(new DatagramPacket(response, response.length,
+                        received.getAddress(), received.getPort()));
+                lastReplyNanos = now;
+                replies++;
+            }
+        } finally {
+            if (!socket.isClosed()) socket.setSoTimeout(previousTimeout);
+        }
+    }
+
     private static byte[] packet(int type, byte[] token) {
         byte[] result = new byte[PACKET_SIZE];
         System.arraycopy(MAGIC, 0, result, 0, MAGIC.length);
