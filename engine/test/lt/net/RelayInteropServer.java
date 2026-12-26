@@ -63,7 +63,7 @@ public final class RelayInteropServer {
             ExecutorService executor = Executors.newSingleThreadExecutor();
             try {
                 Future<?> desktop = executor.submit(() -> serveDesktopPeer(
-                        port, token, pairingCode, context));
+                        port, token, pairingCode, clientContext));
                 System.out.println("READY");
                 System.out.flush();
                 desktop.get(90, TimeUnit.SECONDS);
@@ -75,7 +75,7 @@ public final class RelayInteropServer {
         }
     }
 
-    private static void serveDesktopPeer(int port, byte[] token, String code, SSLContext context) {
+    private static void serveDesktopPeer(int port, byte[] token, String code, SSLContext clientContext) {
         try (PeerTransport transport = RelayPeerTransport.connectTls(
                     "127.0.0.1", port, token, 1, clientContext.getSocketFactory(), 300_000);
              SecureChannel channel = SecureChannel.server(
