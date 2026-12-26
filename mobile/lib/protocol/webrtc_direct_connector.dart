@@ -101,10 +101,8 @@ abstract final class WebRtcDirectConnector {
       transport = WebRtcDataChannelLtf2Transport(
         dataChannel,
         onClose: () async {
-          keepaliveTimer?.cancel();
           await connection.close();
           await connection.dispose();
-          await signalingSession.close();
         },
       );
 
@@ -122,6 +120,7 @@ abstract final class WebRtcDirectConnector {
         expectedPeerId: expectedPeerId,
         expectedPeerSigningKey: announcement.signingPublicKey,
       );
+      directSession.attachFallback(signalingSession);
       var signalingTail = Future<void>.value();
       Future<Map<String, dynamic>> serializedSignalRequest(
         Map<String, Object?> request,
@@ -184,11 +183,13 @@ abstract final class WebRtcDirectConnector {
           keepaliveTimer?.cancel();
         }
       });
+      directSession.addCloseCallback(() => keepaliveTimer?.cancel());
       onStatus?.call('Direct WebRTC file-transfer path ready.');
       return directSession;
     } catch (error) {
       if (channelOpened) {
         transport?.abort();
+        await signalingSession.close();
         rethrow;
       }
       try { await peer?.close(); } catch (_) { }
