@@ -14,6 +14,7 @@ public interface DirectTransportProvider {
 
     interface Session extends AutoCloseable {
         String answerSdp();
+        default void onClosed(Runnable callback) { }
         @Override void close();
     }
 }
