@@ -4,8 +4,10 @@ import lt.net.DirectTransportProvider;
 import lt.net.WebRtcDirectTransportProvider;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.SocketException;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,8 +50,9 @@ public final class WebRtcInteropServer {
                          new SocketPeerTransport(socket), identity, pairingCode, true)) {
                 DirectTransportProvider.Session directSession = null;
                 try {
-                    while (true) {
-                        Map<String, Object> request = control.recvJson();
+                    try {
+                        while (true) {
+                            Map<String, Object> request = control.recvJson();
                         String op = String.valueOf(request.get("op"));
                         if ("pairing.confirm".equals(op)) {
                             control.sendJson(Map.of("ok", true));
@@ -75,9 +78,12 @@ public final class WebRtcInteropServer {
                             }
                         } else if ("bye".equals(op)) {
                             break;
-                        } else {
-                            throw new IllegalStateException("Unexpected control operation: " + op);
+                            } else {
+                                throw new IllegalStateException("Unexpected control operation: " + op);
+                            }
                         }
+                    } catch (EOFException | SocketException disconnected) {
+                        // The mobile closes the retained signaling session after the direct transfer.
                     }
                 } finally {
                     if (directSession != null) directSession.close();
