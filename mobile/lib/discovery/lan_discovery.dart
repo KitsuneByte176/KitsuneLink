@@ -52,7 +52,7 @@ class LanDiscovery {
 
   Future<void> start() async {
     if (_socket != null) return;
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0, reuseAddress: true);
+    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, discoveryPort, reuseAddress: true);
     socket.broadcastEnabled = true;
     _socket = socket;
     _subscription = socket.listen((event) {
