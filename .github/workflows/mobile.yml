@@ -22,6 +22,20 @@ jobs:
       - name: Generate Android and iOS platform projects
         working-directory: mobile
         run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
+      - name: Add Android local-network permissions
+        working-directory: mobile
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          permissions = ['<uses-permission android:name="android.permission.INTERNET"/>', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>', '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>', '<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>']
+          for permission in permissions:
+              if permission not in s:
+                  s = s.replace('<application', permission + '\\n    <application', 1)
+          s = s.replace('android:allowBackup="true"', 'android:allowBackup="false"')
+          p.write_text(s)
+          PY
       - name: Generate KitsuneLink app icons
         run: python scripts/generate-icons.py
       - name: Resolve packages
@@ -52,6 +66,20 @@ jobs:
       - name: Generate Android platform project
         working-directory: mobile
         run: flutter create . --platforms=android,ios --project-name kitsunelink_mobile
+      - name: Add Android local-network permissions
+        working-directory: mobile
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          permissions = ['<uses-permission android:name="android.permission.INTERNET"/>', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>', '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>', '<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>']
+          for permission in permissions:
+              if permission not in s:
+                  s = s.replace('<application', permission + '\\n    <application', 1)
+          s = s.replace('android:allowBackup="true"', 'android:allowBackup="false"')
+          p.write_text(s)
+          PY
       - name: Generate KitsuneLink app icons
         run: python scripts/generate-icons.py
       - name: Resolve packages
