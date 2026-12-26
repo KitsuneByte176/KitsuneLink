@@ -14,6 +14,8 @@ import javafx.scene.control.*;
 import javafx.scene.image.ImageView;
 import javafx.scene.image.PixelWriter;
 import javafx.scene.image.WritableImage;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
 
@@ -39,9 +41,9 @@ final class PhoneTab extends VBox {
         setPadding(new Insets(20, 22, 20, 22));
         getStyleClass().add("tab-page");
 
-        Label intro = DesktopTabs.muted("Send files and text between a phone and this PC without installing anything on the phone. "
-                + "Both need to be on the same Wi-Fi. Turn it on, scan the code with the phone's camera, and use the page that opens. "
-                + "Phone access turns itself off after 30 idle minutes.");
+        Label intro = DesktopTabs.muted("Use the phone web page on the same Wi-Fi, or create a short-lived cross-network invitation for the native mobile app. "
+                + "Cross-network invitations require your own reachable TLS rendezvous and relay services; the relay is optional and no KitsuneLink subscription is required. "
+                + "Phone web access turns itself off after 30 idle minutes.");
         intro.setWrapText(true);
 
         startStop = DesktopTabs.button("Start phone access", this::toggle);
@@ -68,7 +70,8 @@ final class PhoneTab extends VBox {
                 DesktopTabs.button("Open phone uploads", () -> post("/api/phone/open-uploads")),
                 DesktopTabs.button("Clear \"to phone\" folder", this::clearShare));
 
-        getChildren().addAll(DesktopTabs.sectionTitle("Phone"), intro, startStop, status, pairing,
+        Button internetInvite = DesktopTabs.button("Create cross-network invitation…", this::createInternetInvite);
+        getChildren().addAll(DesktopTabs.sectionTitle("Phone"), intro, startStop, internetInvite, status, pairing,
                 new Separator(), DesktopTabs.sectionTitle("Files"),
                 DesktopTabs.muted("Files you add here appear on the phone page. Files the phone sends are saved in a Phone folder inside your received-files folder."),
                 files);
@@ -97,6 +100,87 @@ final class PhoneTab extends VBox {
             startStop.setDisable(true);
             win.async(() -> win.client.post("/api/phone/start", Map.of()), r -> { startStop.setDisable(false); presentCode(r); win.pollNow(); },
                     ex -> { startStop.setDisable(false); UiSupport.warn(win.stage(), "Phone access", MainWindow.shortError(ex)); });
+        }
+    }
+
+    private void createInternetInvite() {
+        TextInputDialog rendezvous = new TextInputDialog("your-server.example:45458");
+        rendezvous.setTitle("Cross-network invitation");
+        rendezvous.setHeaderText("Rendezvous service");
+        rendezvous.setContentText("Public TLS hostname:port (default port 45458):");
+        Optional<String> rendezvousValue = rendezvous.showAndWait();
+        if (rendezvousValue.isEmpty()) return;
+        TextInputDialog relay = new TextInputDialog("your-server.example:45457");
+        relay.setTitle("Cross-network invitation");
+        relay.setHeaderText("Relay service");
+        relay.setContentText("Public TLS hostname:port (default port 45457):");
+        Optional<String> relayValue = relay.showAndWait();
+        if (relayValue.isEmpty()) return;
+        try {
+            Map<String, Object> rv = parseEndpoint(rendezvousValue.get(), 45458);
+            Map<String, Object> rl = parseEndpoint(relayValue.get(), 45457);
+            win.async(() -> win.client.post("/api/network/invitation/create", Map.of(
+                    "rendezvousHost", rv.get("host"), "rendezvousPort", rv.get("port"),
+                    "relayHost", rl.get("host"), "relayPort", rl.get("port"))),
+                    this::showInternetInvite,
+                    ex -> UiSupport.warn(win.stage(), "Cross-network invitation", MainWindow.shortError(ex)));
+        } catch (IllegalArgumentException invalid) {
+            UiSupport.warn(win.stage(), "Cross-network invitation", invalid.getMessage());
+        }
+    }
+
+    private static Map<String, Object> parseEndpoint(String text, int defaultPort) {
+        String value = text == null ? "" : text.trim();
+        String host;
+        int port = defaultPort;
+        if (value.startsWith("[")) {
+            int close = value.indexOf(']');
+            if (close < 2) throw new IllegalArgumentException("Enter a valid [IPv6]:port endpoint.");
+            host = value.substring(1, close);
+            if (close + 1 < value.length()) {
+                if (value.charAt(close + 1) != ':') throw new IllegalArgumentException("Expected :port after IPv6 address.");
+                port = Integer.parseInt(value.substring(close + 2));
+            }
+        } else {
+            int colon = value.lastIndexOf(':');
+            if (colon > 0 && value.indexOf(':') == colon) {
+                host = value.substring(0, colon);
+                port = Integer.parseInt(value.substring(colon + 1));
+            } else host = value;
+        }
+        if (host.isBlank() || host.length() > 253 || port < 1 || port > 65535)
+            throw new IllegalArgumentException("Enter a valid hostname and port (1–65535).");
+        return Map.of("host", host, "port", port);
+    }
+
+    private void showInternetInvite(Map<String, Object> result) {
+        String invite = String.valueOf(result.getOrDefault("invitation", ""));
+        if (invite.isBlank()) {
+            UiSupport.warn(win.stage(), "Cross-network invitation", "The engine did not return an invitation.");
+            return;
+        }
+        try {
+            ImageView code = new ImageView(qrImage(invite, 320));
+            code.setFitWidth(320); code.setFitHeight(320); code.setPreserveRatio(true);
+            TextArea text = new TextArea(invite);
+            text.setEditable(false); text.setWrapText(true); text.setPrefRowCount(4);
+            Label note = DesktopTabs.muted("Share this invitation with your phone. It expires in five minutes and contains no pairing code. Enter the desktop pairing code separately in the mobile app. Keep this invitation private.");
+            Button copy = DesktopTabs.button("Copy invitation", () -> {
+                ClipboardContent content = new ClipboardContent();
+                content.putString(invite);
+                Clipboard.getSystemClipboard().setContent(content);
+            });
+            VBox content = new VBox(10, code, note, text, copy);
+            content.setAlignment(Pos.CENTER);
+            content.setPadding(new Insets(12));
+            Dialog<Void> dialog = new Dialog<>();
+            dialog.setTitle("Cross-network invitation");
+            dialog.getDialogPane().setContent(content);
+            dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+            dialog.showAndWait();
+            win.setStatus("Cross-network invitation created; it expires in five minutes.");
+        } catch (WriterException failure) {
+            UiSupport.warn(win.stage(), "Cross-network invitation", "Could not generate the QR code: " + failure.getMessage());
         }
     }
 
