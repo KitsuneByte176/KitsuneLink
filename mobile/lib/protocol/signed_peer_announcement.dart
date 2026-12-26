@@ -305,3 +305,24 @@ bool listEquals(List<int> a, List<int> b) {
   }
   return true;
 }
+
+
+/// Bounded in-memory replay protection. Invoke only after signature, pin and
+/// expiry checks have succeeded.
+class AnnouncementReplayGuard {
+  final Map<String, int> _seenUntil = {};
+
+  bool accept(SignedPeerAnnouncement announcement, int nowEpochMillis) {
+    _seenUntil.removeWhere((_, expiry) => expiry <= nowEpochMillis);
+    final key = '${announcement.deviceId}:${base64.encode(announcement.nonce)}';
+    if (_seenUntil.containsKey(key)) return false;
+    if (_seenUntil.length >= 4096) {
+      final oldest = _seenUntil.keys.first;
+      _seenUntil.remove(oldest);
+    }
+    _seenUntil[key] = announcement.expiresAtEpochMillis;
+    return true;
+  }
+
+  int get length => _seenUntil.length;
+}
