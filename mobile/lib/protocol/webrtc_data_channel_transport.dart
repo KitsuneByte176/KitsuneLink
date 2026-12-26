@@ -31,7 +31,7 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
         return;
       }
       if (_queuedMessages >= _maxQueuedMessages) {
-        _input.addError(const StateError('WebRTC receive queue exceeded its 4 MiB bound'));
+        _input.addError(StateError('WebRTC receive queue exceeded its 4 MiB bound'));
         abort();
         return;
       }
