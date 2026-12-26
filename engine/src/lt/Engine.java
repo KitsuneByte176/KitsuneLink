@@ -9,6 +9,7 @@ import lt.net.SignedPeerAnnouncement;
 import lt.net.RendezvousClient;
 import lt.net.NetworkInvitation;
 import lt.net.StunCandidateGatherer;
+import lt.net.UdpPathProbe;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -91,6 +92,7 @@ public final class Engine {
     private Server server;
     private ApiServer api;
     private volatile DatagramSocket invitationStunSocket;
+    private volatile Thread invitationUdpResponder;
 
     public Engine(Config cfg, int tcpPort, int apiPort, int discoveryPort, Map<String, String> options) {
         this.cfg = cfg;
@@ -222,6 +224,9 @@ public final class Engine {
         DatagramSocket stunSocket = invitationStunSocket;
         invitationStunSocket = null;
         if (stunSocket != null) stunSocket.close();
+        Thread udpResponder = invitationUdpResponder;
+        invitationUdpResponder = null;
+        if (udpResponder != null) udpResponder.interrupt();
         scheduler.shutdownNow();
         pool.shutdownNow();
     }
@@ -533,10 +538,21 @@ public final class Engine {
                     invitationStunSocket = nextSocket;
                     stunResult = null; // Engine owns the socket until invitation expiry/shutdown.
                     if (previousSocket != null) previousSocket.close();
+                    Thread responder = new Thread(() -> {
+                        try {
+                            UdpPathProbe.serve(nextSocket, now + 4 * 60 * 1000L);
+                        } catch (IOException failure) {
+                            if (!nextSocket.isClosed()) log("UDP reachability responder stopped: " + failure.getMessage());
+                        }
+                    }, "kitsunelink-udp-probe-responder");
+                    responder.setDaemon(true);
+                    invitationUdpResponder = responder;
+                    responder.start();
                     scheduler.schedule(() -> {
                         if (invitationStunSocket == nextSocket) {
                             invitationStunSocket = null;
                             nextSocket.close();
+                            if (invitationUdpResponder == responder) invitationUdpResponder = null;
                         }
                     }, 4, TimeUnit.MINUTES);
                 }
