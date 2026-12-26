@@ -19,7 +19,7 @@ public final class SecureChannelOneTimePairingRegression {
         try (ServerSocket listener = new ServerSocket(0)) {
             Thread server = new Thread(() -> {
                 try (Socket socket = listener.accept();
-                     SecureChannel channel = SecureChannel.server(socket, serverIdentity, persistent, temporary, true)) {
+                     SecureChannel channel = SecureChannel.server(new SocketPeerTransport(socket), serverIdentity, persistent, temporary, true)) {
                     if (!channel.authenticatedWithOneTimeCode()) throw new AssertionError("server did not identify temporary-code authentication");
                     Map<String, Object> request = channel.recvJson();
                     if (!"pairing.confirm".equals(request.get("op"))) throw new AssertionError("missing pairing confirmation");
@@ -28,7 +28,7 @@ public final class SecureChannelOneTimePairingRegression {
             });
             server.start();
             try (Socket socket = new Socket("127.0.0.1", listener.getLocalPort());
-                 SecureChannel channel = SecureChannel.client(socket, clientIdentity, temporary, true, "server-id")) {
+                 SecureChannel channel = SecureChannel.client(new SocketPeerTransport(socket), clientIdentity, temporary, true, "server-id")) {
                 channel.sendJson(Map.of("op", "pairing.confirm"));
                 Map<String, Object> response = channel.recvJson();
                 if (!Boolean.TRUE.equals(response.get("ok")) || !persistent.equals(response.get("permanentCode")))
