@@ -90,6 +90,7 @@ public final class Engine {
     private final List<Feature> features = new ArrayList<>();
     private final Map<String, Long> lastPokeAt = new ConcurrentHashMap<>();
     private final Map<String, Long> lastUdpCandidateProbeAt = new ConcurrentHashMap<>();
+    private final Set<DatagramSocket> activeUdpCandidateProbes = ConcurrentHashMap.newKeySet();
     private Server server;
     private ApiServer api;
     private volatile DatagramSocket invitationStunSocket;
@@ -501,6 +502,10 @@ public final class Engine {
                     lastUdpCandidateProbeAt.entrySet().removeIf(entry -> entry.getValue() < cutoff);
                 }
             }
+            if (!activeUdpCandidateProbes.add(socket)) {
+                session.ch.sendJson(Json.map("ok", false, "op", "network.udpCandidate.rateLimited"));
+                return;
+            }
             session.ch.sendJson(Json.map("ok", true, "op", "network.udpCandidate.accepted"));
             try {
                 pool.execute(() -> {
@@ -511,9 +516,12 @@ public final class Engine {
                                 : "Authenticated phone UDP candidate was not reachable; TCP/relay remain available");
                     } catch (IOException failure) {
                         if (!socket.isClosed()) log("UDP connectivity check failed: " + failure.getClass().getSimpleName());
+                    } finally {
+                        activeUdpCandidateProbes.remove(socket);
                     }
                 });
             } catch (RejectedExecutionException overloaded) {
+                activeUdpCandidateProbes.remove(socket);
                 log("UDP connectivity check skipped because the bounded worker pool is full");
             }
         });
@@ -586,11 +594,13 @@ public final class Engine {
                     DatagramSocket nextSocket = stunResult.socket();
                     DatagramSocket previousSocket = invitationStunSocket;
                     invitationStunSocket = nextSocket;
+                    if (previousSocket != null) activeUdpCandidateProbes.remove(previousSocket);
                     stunResult = null; // Engine owns the socket until invitation expiry/shutdown.
                     if (previousSocket != null) previousSocket.close();
                     scheduler.schedule(() -> {
                         if (invitationStunSocket == nextSocket) {
                             invitationStunSocket = null;
+                            activeUdpCandidateProbes.remove(nextSocket);
                             nextSocket.close();
                         }
                     }, 4, TimeUnit.MINUTES);
