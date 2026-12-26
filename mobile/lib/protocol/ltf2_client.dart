@@ -486,6 +486,13 @@ abstract final class Ltf2Client {
   }
 }
 
+class Ltf2TransportException implements Exception {
+  const Ltf2TransportException(this.cause);
+  final Object cause;
+  @override
+  String toString() => 'LTF2 transport failed: $cause';
+}
+
 class Ltf2AuthenticationException implements Exception {
   const Ltf2AuthenticationException(this.message);
   final String message;
@@ -519,7 +526,32 @@ class Ltf2Session {
   final Ltf2PeerIdentity peer;
   int _sendCounter = 0, _receiveCounter = 0;
   bool _closed = false;
+  Ltf2Session? _fallbackSession;
+  final List<FutureOr<void> Function()> _closeCallbacks = [];
   final _sendLock = _AsyncLock();
+
+  /// Attach the still-authenticated control path as a one-time transfer fallback.
+  void attachFallback(Ltf2Session fallback) {
+    if (_closed || _fallbackSession != null) {
+      throw StateError('Cannot attach a fallback to this LTF2 session');
+    }
+    _fallbackSession = fallback;
+  }
+
+  /// Transfer ownership of the fallback to the caller after a direct-path failure.
+  Ltf2Session? takeFallback() {
+    final fallback = _fallbackSession;
+    _fallbackSession = null;
+    return fallback;
+  }
+
+  void addCloseCallback(FutureOr<void> Function() callback) {
+    if (_closed) {
+      unawaited(Future<void>.sync(callback));
+    } else {
+      _closeCallbacks.add(callback);
+    }
+  }
 
   Future<void> sendJson(Map<String, Object?> message) =>
       sendFrame(Ltf2.jsonFrameType, utf8.encode(jsonEncode(message)));
@@ -557,8 +589,12 @@ class Ltf2Session {
       final packet = Uint8List(4 + encrypted.length);
       ByteData.sublistView(packet).setUint32(0, encrypted.length, Endian.big);
       packet.setRange(4, packet.length, encrypted);
-      _transport.add(packet);
-      await _transport.flush();
+      try {
+        _transport.add(packet);
+        await _transport.flush();
+      } catch (error) {
+        throw Ltf2TransportException(error);
+      }
       _sendCounter++;
     });
   }
@@ -589,6 +625,13 @@ class Ltf2Session {
     _receiveKey.fillRange(0, _receiveKey.length, 0);
     await _reader.close();
     _transport.abort();
+    for (final callback in _closeCallbacks) {
+      try { await callback(); } catch (_) { }
+    }
+    _closeCallbacks.clear();
+    final fallback = _fallbackSession;
+    _fallbackSession = null;
+    await fallback?.close();
   }
 }
 
@@ -603,8 +646,15 @@ class _SocketReader {
       throw const FormatException('Invalid LTF2 read length');
     }
     while (_buffer.length < count && !_done) {
-      _done = !await _iterator.moveNext().timeout(const Duration(seconds: 60));
-      if (!_done) _buffer.addAll(_iterator.current);
+      try {
+        _done = !await _iterator.moveNext().timeout(const Duration(seconds: 60));
+        if (!_done) _buffer.addAll(_iterator.current);
+      } catch (error) {
+        if (error is SocketException || error is TimeoutException || error is StateError) {
+          throw Ltf2TransportException(error);
+        }
+        rethrow;
+      }
     }
     if (_buffer.length < count) throw const SocketException('Unexpected end of LTF2 stream');
     final result = _buffer.sublist(0, count);
