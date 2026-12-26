@@ -183,7 +183,11 @@ abstract final class WebRtcDirectConnector {
           keepaliveTimer?.cancel();
         }
       });
-      directSession.addCloseCallback(() => keepaliveTimer?.cancel());
+      directSession.addCloseCallback(() async {
+        keepaliveTimer?.cancel();
+        // Do not let a keepalive read race with the first fallback transfer request.
+        await signalingTail;
+      });
       onStatus?.call('Direct WebRTC file-transfer path ready.');
       return directSession;
     } catch (error) {
