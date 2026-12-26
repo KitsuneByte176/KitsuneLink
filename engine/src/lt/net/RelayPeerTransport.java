@@ -2,6 +2,7 @@ package lt.net;
 
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.SSLParameters;
 import java.io.*;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -30,6 +31,9 @@ public final class RelayPeerTransport implements PeerTransport {
         try {
             socket.connect(new InetSocketAddress(host, port), timeoutMillis);
             socket.setSoTimeout(timeoutMillis);
+            SSLParameters tlsParameters = socket.getSSLParameters();
+            tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
+            socket.setSSLParameters(tlsParameters);
             socket.setEnabledProtocols(Arrays.stream(socket.getSupportedProtocols())
                     .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
             socket.startHandshake();
