@@ -13,9 +13,9 @@ public final class NetworkInvitationRegression {
             throw new AssertionError("invalid KLI1 invitation encoding");
         String json = new String(Base64.getUrlDecoder().decode(invite.substring(5)),
                 java.nio.charset.StandardCharsets.UTF_8);
-        if (!json.contains("\\"peerId\\":\\"kitsune-vector-device\\"") ||
-                !json.contains("\\"rendezvousPort\\":45458") ||
-                !json.contains("\\"relayPort\\":45457"))
+        if (!json.contains("\"peerId\":\"kitsune-vector-device\"") ||
+                !json.contains("\"rendezvousPort\":45458") ||
+                !json.contains("\"relayPort\":45457"))
             throw new AssertionError("invitation fields were not encoded");
         System.out.println("NetworkInvitationRegression: PASS");
     }
