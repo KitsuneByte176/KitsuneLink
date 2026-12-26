@@ -19,28 +19,35 @@ public final class RendezvousClient {
 
     public static void publishTls(String host, int port, byte[] token, byte[] announcement,
                                   SSLSocketFactory factory, int timeoutMillis) throws IOException {
-        try (SSLSocket socket = (SSLSocket) factory.createSocket()) {
-            socket.connect(new InetSocketAddress(host, port), timeoutMillis);
-            socket.setSoTimeout(timeoutMillis);
-            SSLParameters tlsParameters = socket.getSSLParameters();
-            tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
-            socket.setSSLParameters(tlsParameters);
-            socket.setEnabledProtocols(Arrays.stream(socket.getSupportedProtocols())
-                    .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
-            socket.startHandshake();
-            publish(socket, token, announcement);
+        try (Socket raw = new Socket()) {
+            raw.connect(new InetSocketAddress(host, port), timeoutMillis);
+            try (SSLSocket socket = (SSLSocket) factory.createSocket(raw, host, port, true)) {
+                socket.setSoTimeout(timeoutMillis);
+                SSLParameters tlsParameters = socket.getSSLParameters();
+                tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
+                socket.setSSLParameters(tlsParameters);
+                socket.setEnabledProtocols(Arrays.stream(socket.getSupportedProtocols())
+                        .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
+                socket.startHandshake();
+                publish(socket, token, announcement);
+            }
         }
     }
 
     public static List<byte[]> fetchTls(String host, int port, byte[] token,
                                         SSLSocketFactory factory, int timeoutMillis) throws IOException {
-        try (SSLSocket socket = (SSLSocket) factory.createSocket()) {
-            socket.connect(new InetSocketAddress(host, port), timeoutMillis);
-            socket.setSoTimeout(timeoutMillis);
-            socket.setEnabledProtocols(Arrays.stream(socket.getSupportedProtocols())
-                    .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
-            socket.startHandshake();
-            return fetch(socket, token);
+        try (Socket raw = new Socket()) {
+            raw.connect(new InetSocketAddress(host, port), timeoutMillis);
+            try (SSLSocket socket = (SSLSocket) factory.createSocket(raw, host, port, true)) {
+                socket.setSoTimeout(timeoutMillis);
+                SSLParameters tlsParameters = socket.getSSLParameters();
+                tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
+                socket.setSSLParameters(tlsParameters);
+                socket.setEnabledProtocols(Arrays.stream(socket.getSupportedProtocols())
+                        .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
+                socket.startHandshake();
+                return fetch(socket, token);
+            }
         }
     }
 
