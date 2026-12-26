@@ -10,10 +10,12 @@ import java.security.SecureRandom;
 import javax.net.ssl.TrustManagerFactory;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.file.Path;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
 
@@ -22,14 +24,16 @@ public final class RelayInteropServer {
     private RelayInteropServer() {}
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 5) {
-            System.err.println("Usage: RelayInteropServer <port> <keystore.p12> <password> <token-hex> <pairing-code>");
+        if (args.length != 6) {
+            System.err.println("Usage: RelayInteropServer <relay-port> <keystore.p12> <password> <token-hex> <pairing-code> <output-dir>");
             System.exit(2);
         }
-        int port = Integer.parseInt(args[0]);
+        int relayPort = Integer.parseInt(args[0]);
+        int rendezvousPort = relayPort - 1;
         char[] password = args[2].toCharArray();
         byte[] token = HexFormat.of().parseHex(args[3]);
         String pairingCode = args[4];
+        Path outputDir = Path.of(args[5]);
         if (token.length != 32 || pairingCode.length() != 10) throw new IllegalArgumentException("Invalid test credentials");
 
         SSLContext context;
@@ -52,18 +56,43 @@ public final class RelayInteropServer {
             java.util.Arrays.fill(password, '\0');
         }
 
-        SSLServerSocket listener = (SSLServerSocket) context.getServerSocketFactory().createServerSocket();
-        listener.setReuseAddress(true);
-        listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
-        listener.setEnabledProtocols(java.util.Arrays.stream(listener.getSupportedProtocols())
+        SSLServerSocket relayListener = (SSLServerSocket) context.getServerSocketFactory().createServerSocket();
+        relayListener.setReuseAddress(true);
+        relayListener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), relayPort));
+        relayListener.setEnabledProtocols(java.util.Arrays.stream(relayListener.getSupportedProtocols())
+                .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
+        SSLServerSocket rendezvousListener = (SSLServerSocket) context.getServerSocketFactory().createServerSocket();
+        rendezvousListener.setReuseAddress(true);
+        rendezvousListener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), rendezvousPort));
+        rendezvousListener.setEnabledProtocols(java.util.Arrays.stream(rendezvousListener.getSupportedProtocols())
                 .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
 
-        try (RelayServer relay = new RelayServer(listener)) {
+        SecureChannel.Identity identity = new SecureChannel.Identity(
+                "desktop-interop", "KitsuneLink Java CI desktop",
+                KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
+        long now = System.currentTimeMillis();
+        int unavailableDirectPort;
+        try (ServerSocket unused = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            unavailableDirectPort = unused.getLocalPort();
+        }
+        PeerCandidate candidate = new PeerCandidate(identity.id(), PeerCandidate.Kind.HOST,
+                "127.0.0.1", unavailableDirectPort, now + 240_000);
+        SignedPeerAnnouncement announcement = SignedPeerAnnouncement.create(identity, List.of(candidate), now);
+        Files.createDirectories(outputDir);
+        String invite = NetworkInvitation.encode(identity.id(), identity.signingKey().getPublic().getEncoded(),
+                "127.0.0.1", rendezvousPort, "127.0.0.1", relayPort, token, now + 300_000);
+        Files.writeString(outputDir.resolve("invitation.txt"), invite);
+
+        try (RelayServer relay = new RelayServer(relayListener);
+             RendezvousServer rendezvous = new RendezvousServer(rendezvousListener)) {
             relay.start();
+            rendezvous.start();
+            RendezvousClient.publishTls("127.0.0.1", rendezvousPort, token,
+                    announcement.encode(), clientContext.getSocketFactory(), 10_000);
             ExecutorService executor = Executors.newSingleThreadExecutor();
             try {
                 Future<?> desktop = executor.submit(() -> serveDesktopPeer(
-                        port, token, pairingCode, clientContext));
+                        relayPort, token, pairingCode, clientContext, identity));
                 System.out.println("READY");
                 System.out.flush();
                 desktop.get(90, TimeUnit.SECONDS);
@@ -75,13 +104,11 @@ public final class RelayInteropServer {
         }
     }
 
-    private static void serveDesktopPeer(int port, byte[] token, String code, SSLContext clientContext) {
+    private static void serveDesktopPeer(int port, byte[] token, String code, SSLContext clientContext, SecureChannel.Identity identity) {
         try (PeerTransport transport = RelayPeerTransport.connectTls(
                     "127.0.0.1", port, token, 1, clientContext.getSocketFactory(), 300_000);
              SecureChannel channel = SecureChannel.server(
-                    transport, new SecureChannel.Identity(
-                            "desktop-interop", "KitsuneLink Java CI desktop",
-                            KeyPairGenerator.getInstance("Ed25519").generateKeyPair()),
+                    transport, identity,
                     code, true)) {
             Map<String, Object> confirmation = channel.recvJson();
             if (!"pairing.confirm".equals(confirmation.get("op")))
