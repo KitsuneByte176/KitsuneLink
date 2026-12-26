@@ -26,6 +26,31 @@ public final class StunClientRegression {
             throw new AssertionError("transaction mismatch was accepted");
         } catch (java.io.IOException expected) { }
 
+        try (java.net.DatagramSocket stun = new java.net.DatagramSocket(0, InetAddress.getLoopbackAddress());
+             java.net.DatagramSocket bound = new java.net.DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+            int originalPort = bound.getLocalPort();
+            Thread responder = new Thread(() -> {
+                try {
+                    byte[] request = new byte[64];
+                    java.net.DatagramPacket incoming = new java.net.DatagramPacket(request, request.length);
+                    stun.receive(incoming);
+                    byte[] txId = Arrays.copyOfRange(incoming.getData(), 8, 20);
+                    byte[] reply = response(txId, 1, new byte[]{(byte)198, 51, 100, 7});
+                    stun.send(new java.net.DatagramPacket(reply, reply.length,
+                            incoming.getAddress(), incoming.getPort()));
+                } catch (Exception failure) { throw new RuntimeException(failure); }
+            }, "stun-regression-responder");
+            responder.start();
+            StunClient.Endpoint mapped = StunClient.discoverAny(bound, java.util.List.of(
+                    new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), 1),
+                    new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), stun.getLocalPort())), 300);
+            responder.join(1000);
+            if (!mapped.address().getHostAddress().equals("198.51.100.7") || mapped.port() != 54321)
+                throw new AssertionError("bound-socket STUN discovery failed: " + mapped);
+            if (bound.getLocalPort() != originalPort)
+                throw new AssertionError("STUN discovery changed the bound UDP port");
+        }
+
         System.out.println("StunClientRegression: PASS");
     }
 
