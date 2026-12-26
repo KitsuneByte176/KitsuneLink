@@ -40,7 +40,8 @@ for test in \
   lt.net.SecureChannelOneTimePairingRegression \
   lt.net.StunClientRegression \
   lt.net.PeerCandidateRegression \
-  lt.net.UdpPathProbeRegression; do
+  lt.net.UdpPathProbeRegression \
+  lt.net.SignedPeerAnnouncementRegression; do
   echo "==> $test"
   java -cp "$OUT" "$test"
 done
