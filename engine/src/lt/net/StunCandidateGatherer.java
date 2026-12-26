@@ -68,9 +68,14 @@ public final class StunCandidateGatherer {
                 host = value.substring(0, colon);
                 port = parsePort(value.substring(colon + 1));
             }
-            for (InetAddress address : InetAddress.getAllByName(host)) {
-                if (result.size() >= 8) break;
-                result.add(new InetSocketAddress(address, port));
+            try {
+                for (InetAddress address : InetAddress.getAllByName(host)) {
+                    if (result.size() >= 8) break;
+                    result.add(new InetSocketAddress(address, port));
+                }
+            } catch (UnknownHostException unavailable) {
+                // A failed DNS lookup for one provider must not prevent trying
+                // the remaining independently configured STUN servers.
             }
             if (result.size() >= 8) break;
         }
