@@ -22,6 +22,11 @@
         <dependency>
             <groupId>com.google.zxing</groupId><artifactId>core</artifactId><version>3.5.3</version>
         </dependency>
+        <!-- Native WebRTC runtime for reliable ordered direct data channels.
+             The artifact selects the matching Windows/macOS/Linux classifier. -->
+        <dependency>
+            <groupId>dev.onvoid.webrtc</groupId><artifactId>webrtc-java</artifactId><version>1.0.2</version>
+        </dependency>
     </dependencies>
     <build>
         <plugins>
