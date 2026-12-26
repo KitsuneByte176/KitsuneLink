@@ -312,7 +312,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
           // Only publish/probe the phone endpoint after the LTF2 peer has
           // authenticated and first-contact approval (if needed) has completed.
           final udpReachable = await MobileUdpCandidateExchange.publishAndProbe(
-            invitation: invitation,
+            session: session,
             desktopAnnouncement: announcements.single,
             identity: _identity!,
           );
