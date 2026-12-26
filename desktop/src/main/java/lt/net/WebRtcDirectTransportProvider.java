@@ -93,6 +93,7 @@ public final class WebRtcDirectTransportProvider implements DirectTransportProvi
         private final Peer peer;
         private final AtomicBoolean closed = new AtomicBoolean();
         private volatile String answerSdp;
+        private volatile Runnable onClosed = () -> { };
 
         private SessionImpl(WebRtc runtime, Peer peer) {
             this.runtime = runtime;
@@ -105,10 +106,16 @@ public final class WebRtcDirectTransportProvider implements DirectTransportProvi
             return value;
         }
 
+        @Override public void onClosed(Runnable callback) {
+            onClosed = callback == null ? () -> { } : callback;
+            if (closed.get()) onClosed.run();
+        }
+
         @Override public void close() {
             if (!closed.compareAndSet(false, true)) return;
             try { peer.close(); } catch (RuntimeException ignored) { }
             try { runtime.close(); } catch (RuntimeException ignored) { }
+            try { onClosed.run(); } catch (RuntimeException ignored) { }
         }
     }
 }
