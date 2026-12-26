@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:kitsunelink_mobile/discovery/lan_discovery.dart';
+import 'package:kitsunelink_mobile/protocol/mobile_udp_candidate_exchange.dart';
 import 'package:kitsunelink_mobile/protocol/ltf2_client.dart';
 import 'package:kitsunelink_mobile/protocol/ltf2_transfer_sender.dart';
 import 'package:kitsunelink_mobile/protocol/network_invitation.dart';
@@ -282,6 +283,18 @@ class _MobileHomePageState extends State<MobileHomePage> {
       }
       if (announcements.length != 1) {
         throw const FormatException('The invitation returned an unexpected number of desktop announcements.');
+      }
+      // Publish this phone's signed UDP mapping and check both directions.
+      // Failure is non-fatal: the existing direct TCP and TLS relay paths remain.
+      final udpReachable = await MobileUdpCandidateExchange.publishAndProbe(
+        invitation: invitation,
+        desktopAnnouncement: announcements.single,
+        identity: _identity!,
+      );
+      if (mounted) {
+        setState(() => _transferStatus = udpReachable
+            ? 'Direct UDP path confirmed; opening the authenticated connection…'
+            : 'UDP path unavailable; trying direct TCP and relay…');
       }
       final remoteDevice = DiscoveredDevice(
         id: invitation.peerId,
