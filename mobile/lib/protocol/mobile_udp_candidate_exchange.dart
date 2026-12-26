@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'network_invitation.dart';
@@ -17,18 +18,34 @@ abstract final class MobileUdpCandidateExchange {
     required MobileIdentity identity,
     Duration probeTimeout = const Duration(seconds: 4),
   }) async {
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    RawDatagramSocket? socket;
     try {
-      final servers = await InternetAddress.lookup('stun.l.google.com')
-          .timeout(const Duration(seconds: 3));
-      final ipv4Servers = servers
-          .where((address) => address.type == InternetAddressType.IPv4)
-          .toList(growable: false);
-      if (ipv4Servers.isEmpty) return false;
+      socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      final ipv4Servers = <InternetAddress>[];
+      for (final host in [
+        'stun.l.google.com',
+        'stun1.l.google.com',
+        'stun2.l.google.com',
+        'stun3.l.google.com',
+        'stun4.l.google.com',
+      ]) {
+        try {
+          final resolved = await InternetAddress.lookup(host)
+              .timeout(const Duration(seconds: 2));
+          ipv4Servers.addAll(resolved.where(
+            (address) => address.type == InternetAddressType.IPv4,
+          ));
+        } on Exception {
+          // Try the next independently configured STUN hostname.
+        }
+        if (ipv4Servers.length >= 8) break;
+      }
+      final uniqueServers = ipv4Servers.toSet().take(8).toList(growable: false);
+      if (uniqueServers.isEmpty) return false;
 
       final mapped = await StunClient.discoverAny(
         socket: socket,
-        servers: ipv4Servers,
+        servers: uniqueServers,
         port: 19302,
         timeoutPerServer: const Duration(seconds: 2),
       );
@@ -85,7 +102,7 @@ abstract final class MobileUdpCandidateExchange {
     } on Exception {
       return false;
     } finally {
-      socket.close();
+      socket?.close();
     }
   }
 }
