@@ -231,6 +231,55 @@ public final class Engine {
         pool.shutdownNow();
     }
 
+    /**
+     * Waits for the phone's short-lived signed UDP candidate, then runs the
+     * same token-based connectivity check from the retained STUN socket.
+     * The envelope is self-signed but not yet trusted: it is used only for a
+     * bounded probe to a public server-reflexive address, never for LTF2.
+     */
+    private void awaitMobileUdpCandidate(String host, int port, byte[] roomToken,
+                                         DatagramSocket socket, long expiresAt) {
+        byte[] token = roomToken.clone();
+        try {
+            while (!socket.isClosed() && System.currentTimeMillis() < expiresAt) {
+                List<byte[]> envelopes;
+                try {
+                    envelopes = RendezvousClient.fetchTls(host, port, token,
+                            javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 1500);
+                } catch (IOException unavailable) {
+                    try { Thread.sleep(500); }
+                    catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                    continue;
+                }
+                for (byte[] envelope : envelopes) {
+                    try {
+                        SignedPeerAnnouncement remote = SignedPeerAnnouncement.decodeAndVerifySelfSigned(
+                                envelope, System.currentTimeMillis());
+                        if (cfg.deviceId().equals(remote.deviceId())) continue;
+                        for (PeerCandidate candidate : remote.candidates()) {
+                            if (candidate.kind() != PeerCandidate.Kind.SERVER_REFLEXIVE ||
+                                    candidate.isExpired(System.currentTimeMillis())) continue;
+                            InetAddress address = InetAddress.getByName(candidate.address());
+                            if (!StunCandidateGatherer.isPublicEndpoint(address)) continue;
+                            boolean reachable = UdpPathProbe.probe(socket,
+                                    new InetSocketAddress(address, candidate.port()), 4000);
+                            if (reachable) log("Simultaneous UDP connectivity check succeeded for a remote phone candidate");
+                            else log("Remote phone UDP candidate did not establish a direct path; TCP/relay fallback remains available");
+                            return;
+                        }
+                    } catch (Exception invalidOrUnreachable) {
+                        // Ignore malformed/untrusted room content and keep waiting
+                        // for the phone's valid, short-lived candidate.
+                    }
+                }
+                try { Thread.sleep(500); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+            }
+        } finally {
+            Arrays.fill(token, (byte) 0);
+        }
+    }
+
     private static List<PeerCandidate> localNetworkCandidates(String deviceId, int port, long expiry)
             throws IOException {
         List<PeerCandidate> candidates = new ArrayList<>();
@@ -538,21 +587,18 @@ public final class Engine {
                     invitationStunSocket = nextSocket;
                     stunResult = null; // Engine owns the socket until invitation expiry/shutdown.
                     if (previousSocket != null) previousSocket.close();
-                    Thread responder = new Thread(() -> {
-                        try {
-                            UdpPathProbe.serve(nextSocket, now + 4 * 60 * 1000L);
-                        } catch (IOException failure) {
-                            if (!nextSocket.isClosed()) log("UDP reachability responder stopped: " + failure.getMessage());
-                        }
-                    }, "kitsunelink-udp-probe-responder");
-                    responder.setDaemon(true);
-                    invitationUdpResponder = responder;
-                    responder.start();
+                    Thread candidateExchange = new Thread(() ->
+                            awaitMobileUdpCandidate(rendezvousHost, rendezvousPort, token,
+                                    nextSocket, now + 4 * 60 * 1000L),
+                            "kitsunelink-mobile-udp-candidate");
+                    candidateExchange.setDaemon(true);
+                    invitationUdpResponder = candidateExchange;
+                    candidateExchange.start();
                     scheduler.schedule(() -> {
                         if (invitationStunSocket == nextSocket) {
                             invitationStunSocket = null;
                             nextSocket.close();
-                            if (invitationUdpResponder == responder) invitationUdpResponder = null;
+                            if (invitationUdpResponder == candidateExchange) invitationUdpResponder = null;
                         }
                     }, 4, TimeUnit.MINUTES);
                 }
