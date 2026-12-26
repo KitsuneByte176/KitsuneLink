@@ -42,6 +42,26 @@ abstract final class StunClient {
     throw SocketException('All configured STUN servers failed: $lastFailure');
   }
 
+  /// Rejects private, loopback, link-local, multicast and CGNAT mappings.
+  static bool isPublicEndpoint(InternetAddress address) {
+    if (address.isAny || address.isLoopback || address.isLinkLocal ||
+        address.isMulticast || address.isPrivate) return false;
+    final bytes = address.rawAddress;
+    if (bytes.length == 4) {
+      final a = bytes[0], b = bytes[1], c = bytes[2];
+      if (a == 0 || a == 10 || a == 127 || a >= 224 ||
+          (a == 100 && b >= 64 && b <= 127) ||
+          (a == 169 && b == 254) ||
+          (a == 172 && b >= 16 && b <= 31) ||
+          (a == 192 && (b == 0 || b == 168)) ||
+          (a == 198 && (b == 18 || b == 19 || b == 51)) ||
+          (a == 203 && b == 0 && c == 113)) return false;
+    } else if (bytes.length == 16) {
+      if ((bytes[0] & 0xfe) == 0xfc) return false;
+    }
+    return true;
+  }
+
   static Future<StunEndpoint> _discover(
     RawDatagramSocket socket,
     InternetAddress server,
