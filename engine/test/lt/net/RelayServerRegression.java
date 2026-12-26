@@ -43,6 +43,49 @@ public final class RelayServerRegression {
                 clients.shutdownNow();
             }
         }
+        encryptedLtf2Session();
         System.out.println("RelayServerRegression: PASS");
+    }
+
+    private static void encryptedLtf2Session() throws Exception {
+        try (ServerSocket listener = new ServerSocket(0);
+             RelayServer relay = new RelayServer(listener)) {
+            relay.start();
+            byte[] token = new byte[32];
+            new SecureRandom().nextBytes(token);
+            var generator = java.security.KeyPairGenerator.getInstance("Ed25519");
+            SecureChannel.Identity serverIdentity = new SecureChannel.Identity(
+                    "relay-server", "Relay test server", generator.generateKeyPair());
+            SecureChannel.Identity clientIdentity = new SecureChannel.Identity(
+                    "relay-client", "Relay test client", generator.generateKeyPair());
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            try {
+                Future<Boolean> server = executor.submit(() -> {
+                    try (Socket raw = new Socket("127.0.0.1", listener.getLocalPort());
+                         PeerTransport transport = RelayPeerTransport.connect(raw, token, 1, 5000);
+                         SecureChannel channel = SecureChannel.server(
+                                 transport, serverIdentity, "123456", true)) {
+                        var request = channel.recvJson();
+                        if (!"relay.ping".equals(request.get("op"))) return false;
+                        channel.sendJson(java.util.Map.of("ok", true, "echo", request.get("op")));
+                        return true;
+                    }
+                });
+                try (Socket raw = new Socket("127.0.0.1", listener.getLocalPort());
+                     PeerTransport transport = RelayPeerTransport.connect(raw, token, 0, 5000);
+                     SecureChannel channel = SecureChannel.client(
+                             transport, clientIdentity, "123456", true, serverIdentity.id())) {
+                    channel.sendJson(java.util.Map.of("op", "relay.ping"));
+                    var response = channel.recvJson();
+                    if (!Boolean.TRUE.equals(response.get("ok")) ||
+                            !"relay.ping".equals(response.get("echo"))) {
+                        throw new AssertionError("encrypted LTF2 relay exchange failed");
+                    }
+                }
+                if (!server.get(10, TimeUnit.SECONDS)) throw new AssertionError("relay server did not receive LTF2 request");
+            } finally {
+                executor.shutdownNow();
+            }
+        }
     }
 }
