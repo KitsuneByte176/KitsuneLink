@@ -185,6 +185,9 @@ public final class RendezvousServer implements AutoCloseable {
     private static void closeQuietly(Socket socket) {
         try { socket.close(); } catch (IOException ignored) { }
     }
+    private static void closeQuietly(ServerSocket socket) {
+        try { socket.close(); } catch (IOException ignored) { }
+    }
 
     private static final class Room {
         final long expiresAt;
