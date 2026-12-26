@@ -93,7 +93,7 @@ public final class StunCandidateGatherer {
         }
     }
 
-    private static boolean isPublicEndpoint(InetAddress address) {
+    public static boolean isPublicEndpoint(InetAddress address) {
         if (address.isAnyLocalAddress() || address.isLoopbackAddress() ||
                 address.isLinkLocalAddress() || address.isSiteLocalAddress() ||
                 address.isMulticastAddress()) return false;
