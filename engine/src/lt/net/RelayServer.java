@@ -29,7 +29,7 @@ public final class RelayServer implements AutoCloseable {
     private static final int MAX_ROOMS = 128;
     private static final long MAX_ROOM_BYTES = 20L * 1024 * 1024 * 1024;
     private static final long MAX_ROOM_MILLIS = 2L * 60 * 60 * 1000;
-    private static final int HANDSHAKE_TIMEOUT_MS = 30_000;
+    private static final int HANDSHAKE_TIMEOUT_MS = 5 * 60_000;
     private static final int IDLE_TIMEOUT_MS = 120_000;
 
     private final ServerSocket listener;
