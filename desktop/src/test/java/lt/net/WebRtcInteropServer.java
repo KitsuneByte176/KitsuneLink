@@ -1,6 +1,5 @@
 package lt.net;
 
-import dev.onvoid.webrtc.client.WebRtc;
 import lt.net.DirectTransportProvider;
 import lt.net.WebRtcDirectTransportProvider;
 
@@ -88,7 +87,6 @@ public final class WebRtcInteropServer {
             System.out.println("DESKTOP_WEBRTC_INTEROP_OK:" + digest);
             System.out.flush();
         } finally {
-            provider.close();
             workers.shutdownNow();
             workers.awaitTermination(5, TimeUnit.SECONDS);
         }
