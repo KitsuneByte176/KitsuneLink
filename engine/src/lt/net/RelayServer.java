@@ -76,7 +76,7 @@ public final class RelayServer implements AutoCloseable {
         try {
             factory = serverContext(Path.of(args[0]), password).getServerSocketFactory();
         } finally {
-            Arrays.fill(password, '\\0');
+            Arrays.fill(password, '\0');
         }
         SSLServerSocket server = (SSLServerSocket) factory.createServerSocket();
         server.setReuseAddress(true);
