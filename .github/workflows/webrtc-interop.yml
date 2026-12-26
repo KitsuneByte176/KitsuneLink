@@ -74,7 +74,7 @@ jobs:
           KITSUNELINK_PAIRING_CODE: ABCDE12345
           KITSUNELINK_WEBRTC_KEY_FILE: ${{ github.workspace }}/build/webrtc-interop/desktop-public-key.der
         run: |
-          xvfb-run -a flutter drive \
+          dbus-run-session -- xvfb-run -a flutter drive \
             --driver=test_driver/integration_test.dart \
             --target=integration_test/webrtc_java_interop_test.dart \
             -d linux
