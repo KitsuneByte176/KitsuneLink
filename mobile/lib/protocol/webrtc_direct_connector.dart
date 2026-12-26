@@ -4,7 +4,6 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../security/secure_identity_store.dart';
 import 'ltf2_client.dart';
-import 'signed_peer_announcement.dart';
 import 'webrtc_data_channel_transport.dart';
 
 /// Negotiates a direct ordered/reliable WebRTC DataChannel over an already
@@ -23,7 +22,7 @@ abstract final class WebRtcDirectConnector {
     required MobileIdentity identity,
     required SecureIdentityStore identityStore,
     required FirstContactApproval approveFirstContact,
-    required SignedPeerAnnouncement announcement,
+    required List<int> expectedPeerSigningKey,
     required String expectedPeerId,
     void Function(String status)? onStatus,
   }) async {
@@ -117,7 +116,7 @@ abstract final class WebRtcDirectConnector {
         identityStore: identityStore,
         approveFirstContact: approveFirstContact,
         expectedPeerId: expectedPeerId,
-        expectedPeerSigningKey: announcement.signingPublicKey,
+        expectedPeerSigningKey: expectedPeerSigningKey,
       );
       directSession.attachFallback(signalingSession);
       var signalingTail = Future<void>.value();
