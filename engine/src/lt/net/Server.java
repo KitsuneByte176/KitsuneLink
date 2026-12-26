@@ -118,6 +118,15 @@ public final class Server {
         handleTransport(transport, null);
     }
 
+    /** Connects this desktop as the receiving peer in an optional relay room. */
+    public void handleRelayRoom(String relayHost, int relayPort, byte[] roomToken,
+                                javax.net.ssl.SSLSocketFactory socketFactory,
+                                int timeoutMillis) throws IOException {
+        PeerTransport transport = RelayPeerTransport.connectTls(
+                relayHost, relayPort, roomToken, 1, socketFactory, timeoutMillis);
+        handleTransport(transport);
+    }
+
     private void handleTransport(PeerTransport transport, Socket acceptedSocket) {
         activeTransports.add(transport);
         String ip = transport.remoteAddress();
