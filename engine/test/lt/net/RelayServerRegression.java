@@ -68,6 +68,12 @@ public final class RelayServerRegression {
                         var request = channel.recvJson();
                         if (!"relay.ping".equals(request.get("op"))) return false;
                         channel.sendJson(java.util.Map.of("ok", true, "echo", request.get("op")));
+                        SecureChannel.Frame fileChunk = channel.recv();
+                        if (fileChunk.type() != SecureChannel.T_DATA || fileChunk.body().length != 256 * 1024)
+                            return false;
+                        String digest = java.util.HexFormat.of().formatHex(
+                                java.security.MessageDigest.getInstance("SHA-256").digest(fileChunk.body()));
+                        channel.sendJson(java.util.Map.of("ok", true, "op", "file.accepted", "sha256", digest));
                         return true;
                     }
                 });
@@ -80,6 +86,17 @@ public final class RelayServerRegression {
                     if (!Boolean.TRUE.equals(response.get("ok")) ||
                             !"relay.ping".equals(response.get("echo"))) {
                         throw new AssertionError("encrypted LTF2 relay exchange failed");
+                    }
+                    byte[] fileChunk = new byte[256 * 1024];
+                    new SecureRandom().nextBytes(fileChunk);
+                    String expectedDigest = java.util.HexFormat.of().formatHex(
+                            java.security.MessageDigest.getInstance("SHA-256").digest(fileChunk));
+                    channel.send(SecureChannel.T_DATA, fileChunk, 0, fileChunk.length);
+                    var accepted = channel.recvJson();
+                    if (!Boolean.TRUE.equals(accepted.get("ok")) ||
+                            !"file.accepted".equals(accepted.get("op")) ||
+                            !expectedDigest.equals(accepted.get("sha256"))) {
+                        throw new AssertionError("encrypted LTF2 relay file chunk digest mismatch");
                     }
                 }
                 if (!server.get(10, TimeUnit.SECONDS)) throw new AssertionError("relay server did not receive LTF2 request");
