@@ -127,7 +127,7 @@ abstract final class Ltf2Client {
       if (status != 0) {
         throw const Ltf2AuthenticationException('The relay room is unavailable or already used.');
       }
-      return _connectUsingReader(
+      return await _connectUsingReader(
         transport: transport,
         reader: reader,
         pairingCode: pairingCode,
