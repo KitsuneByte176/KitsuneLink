@@ -45,7 +45,7 @@ class SocketLtf2ByteTransport implements Ltf2ByteTransport {
   SocketLtf2ByteTransport(this.socket);
   final Socket socket;
   @override Stream<List<int>> get input => socket;
-  @override void add(List<int> bytes) => transport.add(bytes);
+  @override void add(List<int> bytes) => socket.add(bytes);
   @override Future<void> flush() => socket.flush();
   @override Future<void> close() => socket.close();
   @override void abort() => socket.destroy();
