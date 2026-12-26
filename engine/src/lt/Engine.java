@@ -224,7 +224,10 @@ public final class Engine {
         if (api != null) api.stop();
         DatagramSocket stunSocket = invitationStunSocket;
         invitationStunSocket = null;
-        if (stunSocket != null) stunSocket.close();
+        if (stunSocket != null) {
+            activeUdpCandidateProbes.remove(stunSocket);
+            stunSocket.close();
+        }
         scheduler.shutdownNow();
         pool.shutdownNow();
     }
