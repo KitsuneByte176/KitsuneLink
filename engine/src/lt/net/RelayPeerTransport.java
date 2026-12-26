@@ -11,10 +11,14 @@ import java.util.Objects;
 /** Client half of the optional KLR1 opaque-byte relay protocol. */
 public final class RelayPeerTransport implements PeerTransport {
     private final Socket socket;
+    private final InputStream input;
+    private final OutputStream output;
     private final String remote;
 
-    private RelayPeerTransport(Socket socket) {
+    private RelayPeerTransport(Socket socket, InputStream input, OutputStream output) {
         this.socket = socket;
+        this.input = input;
+        this.output = output;
         this.remote = socket.getRemoteSocketAddress() == null ? "relay" : socket.getRemoteSocketAddress().toString();
     }
 
@@ -23,12 +27,17 @@ public final class RelayPeerTransport implements PeerTransport {
                                                  int timeoutMillis) throws IOException {
         Objects.requireNonNull(factory, "factory");
         SSLSocket socket = (SSLSocket) factory.createSocket();
-        socket.connect(new InetSocketAddress(host, port), timeoutMillis);
-        socket.setSoTimeout(timeoutMillis);
-        socket.setEnabledProtocols(Arrays.stream(socket.getSupportedProtocols())
-                .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
-        socket.startHandshake();
-        return connect(socket, roomToken, role, timeoutMillis);
+        try {
+            socket.connect(new InetSocketAddress(host, port), timeoutMillis);
+            socket.setSoTimeout(timeoutMillis);
+            socket.setEnabledProtocols(Arrays.stream(socket.getSupportedProtocols())
+                    .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
+            socket.startHandshake();
+            return connect(socket, roomToken, role, timeoutMillis);
+        } catch (IOException | RuntimeException failure) {
+            try { socket.close(); } catch (IOException ignored) { }
+            throw failure;
+        }
     }
 
     /** Use an already connected socket; intended for tests and custom TLS trust policies. */
@@ -39,8 +48,10 @@ public final class RelayPeerTransport implements PeerTransport {
         if (role < 0 || role > 1) throw new IllegalArgumentException("Relay role must be 0 or 1");
         if (timeoutMillis < 100 || timeoutMillis > 120_000) throw new IllegalArgumentException("Invalid relay timeout");
         socket.setSoTimeout(timeoutMillis);
-        DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
-        DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
+        BufferedOutputStream bufferedOutput = new BufferedOutputStream(socket.getOutputStream());
+        BufferedInputStream bufferedInput = new BufferedInputStream(socket.getInputStream());
+        DataOutputStream out = new DataOutputStream(bufferedOutput);
+        DataInputStream in = new DataInputStream(bufferedInput);
         out.write(new byte[]{'K','L','R','1'});
         out.writeByte(role);
         out.write(roomToken);
@@ -51,11 +62,12 @@ public final class RelayPeerTransport implements PeerTransport {
             throw new IOException(status == 1 ? "Relay room role is already occupied" : "Relay room could not be paired");
         }
         socket.setSoTimeout(120_000);
-        return new RelayPeerTransport(socket);
+        // Keep the buffered streams: read-ahead may already contain the first LTF2 bytes.
+        return new RelayPeerTransport(socket, bufferedInput, bufferedOutput);
     }
 
-    @Override public InputStream input() throws IOException { return socket.getInputStream(); }
-    @Override public OutputStream output() throws IOException { return socket.getOutputStream(); }
+    @Override public InputStream input() { return input; }
+    @Override public OutputStream output() { return output; }
     @Override public void setReadTimeout(int milliseconds) throws IOException {
         if (milliseconds < 0) throw new IllegalArgumentException("timeout must not be negative");
         socket.setSoTimeout(milliseconds);
