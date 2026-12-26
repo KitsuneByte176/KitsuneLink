@@ -119,7 +119,7 @@ abstract final class StunClient {
             ...transaction,
           ];
           final bytes = List<int>.generate(16, (i) => packet[value + 4 + i] ^ mask[i]);
-          return StunEndpoint(InternetAddress.fromRawAddress(bytes), mappedPort);
+          return StunEndpoint(InternetAddress.fromRawAddress(Uint8List.fromList(bytes)), mappedPort);
         }
         throw const FormatException('Unsupported XOR-MAPPED-ADDRESS family');
       }
