@@ -190,6 +190,19 @@ abstract final class WebRtcDirectConnector {
       });
       onStatus?.call('Direct WebRTC file-transfer path ready.');
       return directSession;
+    } on Ltf2TransportException {
+      if (channelOpened) {
+        // The original LTF2 control session is already authenticated. A
+        // transient failure while opening the secondary direct session is a
+        // transport failure, so keep the control path for the transfer.
+        transport?.abort();
+        onStatus?.call('Direct WebRTC channel dropped during setup; keeping the authenticated TCP/relay path.');
+        return null;
+      }
+      try { await peer?.close(); } catch (_) { }
+      try { await peer?.dispose(); } catch (_) { }
+      onStatus?.call('Direct WebRTC path unavailable; keeping TCP/relay connection.');
+      return null;
     } catch (error) {
       if (channelOpened) {
         transport?.abort();
