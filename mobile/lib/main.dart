@@ -284,18 +284,6 @@ class _MobileHomePageState extends State<MobileHomePage> {
       if (announcements.length != 1) {
         throw const FormatException('The invitation returned an unexpected number of desktop announcements.');
       }
-      // Publish this phone's signed UDP mapping and check both directions.
-      // Failure is non-fatal: the existing direct TCP and TLS relay paths remain.
-      final udpReachable = await MobileUdpCandidateExchange.publishAndProbe(
-        invitation: invitation,
-        desktopAnnouncement: announcements.single,
-        identity: _identity!,
-      );
-      if (mounted) {
-        setState(() => _transferStatus = udpReachable
-            ? 'Direct UDP path confirmed; opening the authenticated connection…'
-            : 'UDP path unavailable; trying direct TCP and relay…');
-      }
       final remoteDevice = DiscoveredDevice(
         id: invitation.peerId,
         name: 'Remote KitsuneLink desktop',
@@ -306,20 +294,35 @@ class _MobileHomePageState extends State<MobileHomePage> {
       );
       await _connectAndSend(
         remoteDevice,
-        remoteConnector: (pairingCode, approve) => Ltf2Client.connectDirectFirst(
-          announcement: announcements.single,
-          expectedPeerId: invitation.peerId,
-          pairingCode: pairingCode,
-          identity: _identity!,
-          identityStore: _identityStore,
-          approveFirstContact: approve,
-          relayHost: invitation.relayHost,
-          relayPort: invitation.relayPort,
-          relayRoomToken: invitation.token,
-          onStatus: (message) {
-            if (mounted) setState(() => _transferStatus = message);
-          },
-        ),
+        remoteConnector: (pairingCode, approve) async {
+          final session = await Ltf2Client.connectDirectFirst(
+            announcement: announcements.single,
+            expectedPeerId: invitation.peerId,
+            pairingCode: pairingCode,
+            identity: _identity!,
+            identityStore: _identityStore,
+            approveFirstContact: approve,
+            relayHost: invitation.relayHost,
+            relayPort: invitation.relayPort,
+            relayRoomToken: invitation.token,
+            onStatus: (message) {
+              if (mounted) setState(() => _transferStatus = message);
+            },
+          );
+          // Only publish/probe the phone endpoint after the LTF2 peer has
+          // authenticated and first-contact approval (if needed) has completed.
+          final udpReachable = await MobileUdpCandidateExchange.publishAndProbe(
+            invitation: invitation,
+            desktopAnnouncement: announcements.single,
+            identity: _identity!,
+          );
+          if (mounted) {
+            setState(() => _transferStatus = udpReachable
+                ? 'Authenticated; direct UDP path confirmed.'
+                : 'Authenticated; using the available TCP/relay path.');
+          }
+          return session;
+        },
       );
     } catch (error) {
       if (mounted) {
