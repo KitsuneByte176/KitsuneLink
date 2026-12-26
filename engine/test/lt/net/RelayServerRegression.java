@@ -39,6 +39,12 @@ public final class RelayServerRegression {
                     throw new AssertionError("reverse relay stream mismatch");
                 if (!Arrays.equals(receiver.get(10, TimeUnit.SECONDS), new byte[]{1,2,3,4,5}))
                     throw new AssertionError("forward relay stream mismatch");
+                try (Socket replay = new Socket("127.0.0.1", listener.getLocalPort())) {
+                    try {
+                        RelayPeerTransport.connect(replay, token, 0, 5000);
+                        throw new AssertionError("consumed relay room token was replayed");
+                    } catch (java.io.IOException expected) { }
+                }
             } finally {
                 clients.shutdownNow();
             }
