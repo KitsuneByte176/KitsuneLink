@@ -117,5 +117,12 @@ void main() {
       port: 1234,
       expiresAtEpochMillis: now + 6 * 60 * 1000,
     ).validate(now), throwsFormatException);
+    expect(() => PeerCandidate(
+      deviceId: 'device',
+      kind: PeerCandidateKind.host,
+      address: 'fe80::1%eth0',
+      port: 1234,
+      expiresAtEpochMillis: now + 1000,
+    ).validate(now), throwsFormatException);
   });
 }
