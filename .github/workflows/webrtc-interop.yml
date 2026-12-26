@@ -33,7 +33,7 @@ jobs:
       - name: Install native WebRTC and Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config xvfb \
+          sudo apt-get install -y clang cmake ninja-build pkg-config xvfb libstdc++-12-dev \
             libgtk-3-dev liblzma-dev libglib2.0-dev libx11-6 libxext6 \
             libxfixes3 libxdamage1 libxtst6 libxrandr2 libxcomposite1 \
             libgbm1 libdrm2 libasound2-dev
