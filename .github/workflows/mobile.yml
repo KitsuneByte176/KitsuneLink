@@ -36,10 +36,10 @@ jobs:
           permissions = ['<uses-permission android:name="android.permission.INTERNET"/>', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>', '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>', '<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>']
           for permission in permissions:
               if permission not in s:
-                  s = s.replace('<application', permission + '\\n    <application', 1)
+                  s = s.replace('<application', permission + '\n    <application', 1)
           s = s.replace('android:allowBackup="true"', 'android:allowBackup="false"')
           if 'android:allowBackup=' not in s:
-              s = s.replace('<application', '<application\\n        android:allowBackup="false"', 1)
+              s = s.replace('<application', '<application\n        android:allowBackup="false"', 1)
           p.write_text(s)
           PY
       - name: Generate KitsuneLink app icons
@@ -115,10 +115,10 @@ jobs:
           permissions = ['<uses-permission android:name="android.permission.INTERNET"/>', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>', '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>', '<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>']
           for permission in permissions:
               if permission not in s:
-                  s = s.replace('<application', permission + '\\n    <application', 1)
+                  s = s.replace('<application', permission + '\n    <application', 1)
           s = s.replace('android:allowBackup="true"', 'android:allowBackup="false"')
           if 'android:allowBackup=' not in s:
-              s = s.replace('<application', '<application\\n        android:allowBackup="false"', 1)
+              s = s.replace('<application', '<application\n        android:allowBackup="false"', 1)
           p.write_text(s)
           PY
       - name: Generate KitsuneLink app icons
