@@ -44,8 +44,8 @@ abstract final class StunClient {
 
   /// Rejects private, loopback, link-local, multicast and CGNAT mappings.
   static bool isPublicEndpoint(InternetAddress address) {
-    if (address.isAny || address.isLoopback || address.isLinkLocal ||
-        address.isMulticast) return false;
+    if (address.address == '0.0.0.0' || address.address == '::' ||
+        address.isLoopback || address.isLinkLocal || address.isMulticast) return false;
     final bytes = address.rawAddress;
     if (bytes.length == 4) {
       final a = bytes[0], b = bytes[1], c = bytes[2];
