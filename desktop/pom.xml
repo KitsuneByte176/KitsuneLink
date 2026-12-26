@@ -27,9 +27,16 @@
         <dependency>
             <groupId>dev.onvoid.webrtc</groupId><artifactId>webrtc-java</artifactId><version>1.0.2</version>
         </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope>
+        </dependency>
     </dependencies>
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version>
+                <configuration><useModulePath>false</useModulePath></configuration>
+            </plugin>
             <plugin>
                 <groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.6.0</version>
                 <executions><execution><id>engine-sources</id><phase>generate-sources</phase><goals><goal>add-source</goal></goals>
