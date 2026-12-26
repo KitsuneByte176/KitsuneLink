@@ -72,6 +72,29 @@ public final class RendezvousClient {
         return List.copyOf(result);
     }
 
+    /** Fetches only the expected peer's signed, unexpired announcement under its pinned identity key. */
+    public static List<SignedPeerAnnouncement> fetchVerifiedTls(
+            String host, int port, byte[] token, String expectedDeviceId,
+            byte[] pinnedSigningKey, long nowEpochMillis, AnnouncementReplayGuard replayGuard,
+            SSLSocketFactory factory, int timeoutMillis) throws IOException, java.security.GeneralSecurityException {
+        Objects.requireNonNull(replayGuard, "replayGuard");
+        List<byte[]> raw = fetchTls(host, port, token, factory, timeoutMillis);
+        List<SignedPeerAnnouncement> verified = new ArrayList<>();
+        for (byte[] encoded : raw) {
+            SignedPeerAnnouncement announcement;
+            try {
+                announcement = SignedPeerAnnouncement.decodeAndVerify(
+                        encoded, expectedDeviceId, pinnedSigningKey, nowEpochMillis);
+            } catch (IOException | java.security.GeneralSecurityException invalid) {
+                continue; // Ignore our own envelope and any untrusted room content.
+            }
+            if (!replayGuard.accept(announcement, nowEpochMillis))
+                throw new IOException("Rendezvous announcement replay detected");
+            verified.add(announcement);
+        }
+        return List.copyOf(verified);
+    }
+
     private static void header(DataOutputStream out, int operation, byte[] token) throws IOException {
         out.write(MAGIC);
         out.writeByte(VERSION);
