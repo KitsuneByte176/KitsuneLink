@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -29,7 +30,13 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
         abort();
         return;
       }
-      _input.add(bytes);
+      if (_pending.length >= _maxQueuedMessages) {
+        _input.addError(const StateError('WebRTC receive queue exceeded its 4 MiB bound'));
+        abort();
+        return;
+      }
+      _pending.add(bytes);
+      _drainInput();
     };
     channel.onDataChannelState = (RTCDataChannelState state) {
       final name = state.toString().toLowerCase();
@@ -38,11 +45,16 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
   }
 
   static const int _messageBytes = 16 * 1024;
+  static const int _maxQueuedMessages = 256;
   static const int _highWaterBytes = 1024 * 1024;
 
   final RTCDataChannel channel;
   final Future<void> Function()? onClose;
-  final StreamController<List<int>> _input = StreamController<List<int>>();
+  final Queue<Uint8List> _pending = Queue<Uint8List>();
+  late final StreamController<List<int>> _input = StreamController<List<int>>(
+    onListen: _drainInput,
+    onResume: _drainInput,
+  );
   Future<void> _sendTail = Future<void>.value();
   bool _closed = false;
   bool _inputClosed = false;
@@ -94,9 +106,22 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
     unawaited(channel.close().then((_) => onClose?.call()));
   }
 
+  void _drainInput() {
+    if (_inputClosed || !_input.hasListener || _input.isPaused) return;
+    while (_pending.isNotEmpty && !_input.isPaused) {
+      _input.add(_pending.removeFirst());
+    }
+    if (_inputEnding && _pending.isEmpty) {
+      _inputClosed = true;
+      unawaited(_input.close());
+    }
+  }
+
+  bool _inputEnding = false;
+
   void _finishInput() {
-    if (_inputClosed) return;
-    _inputClosed = true;
-    unawaited(_input.close());
+    if (_inputClosed || _inputEnding) return;
+    _inputEnding = true;
+    _drainInput();
   }
 }
