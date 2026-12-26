@@ -177,22 +177,9 @@ abstract final class Ltf2Client {
       nowEpochMillis: now,
     );
     Object? lastConnectFailure;
-    final udpCandidates = announcement.candidates
-        .where((candidate) => candidate.kind == PeerCandidateKind.serverReflexive)
-        .take(2);
-    for (final candidate in udpCandidates) {
-      onStatus?.call('Checking UDP reachability to ${candidate.address}:${candidate.port}…');
-      try {
-        final reachable = await probeServerReflexiveCandidate(candidate);
-        onStatus?.call(reachable
-            ? 'UDP endpoint responded; checking reliable direct TCP paths…'
-            : 'UDP endpoint did not respond; checking direct TCP and relay paths…');
-      } on Object catch (error) {
-        onStatus?.call('UDP check unavailable ($error); checking direct TCP and relay paths…');
-      }
-    }
-    // Bound the direct attempt budget. Stale or private candidates must not
-    // delay the relay fallback by multiplying long socket timeouts.
+    // Bound the direct attempt budget. UDP candidate checks run only after
+    // LTF2 authentication, over the retained STUN sockets; do not probe an
+    // unauthenticated rendezvous endpoint before the user approves the peer.
     for (final candidate in usable.take(4)) {
       onStatus?.call('Trying direct connection to ${candidate.address}:${candidate.port}…');
       Socket socket;
