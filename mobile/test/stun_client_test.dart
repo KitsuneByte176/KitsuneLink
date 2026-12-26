@@ -22,6 +22,35 @@ void main() {
     expect(endpoint.port, 54321);
   });
 
+  test('uses the same bound UDP socket for multi-server discovery', () async {
+    final server = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final client = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final originalPort = client.port;
+    final subscription = server.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final request = server.receive();
+      if (request == null || request.data.length != 20) return;
+      final tx = request.data.sublist(8, 20);
+      final reply = _response(tx, InternetAddress('198.51.100.9'));
+      server.send(reply, request.address, request.port);
+    });
+    try {
+      final mapped = await StunClient.discoverAny(
+        socket: client,
+        servers: [InternetAddress.loopbackIPv4],
+        port: server.port,
+        timeoutPerServer: const Duration(seconds: 1),
+      );
+      expect(mapped.address.address, '198.51.100.9');
+      expect(mapped.port, 54321);
+      expect(client.port, originalPort);
+    } finally {
+      await subscription.cancel();
+      client.close();
+      server.close();
+    }
+  });
+
   test('rejects mismatched transaction IDs and truncated attributes', () {
     final tx = List<int>.generate(12, (i) => i + 1);
     final packet = _response(tx, InternetAddress('198.51.100.5'));
