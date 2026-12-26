@@ -296,7 +296,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
         remoteDevice,
         remoteConnector: (pairingCode, approve) async {
           final session = await Ltf2Client.connectDirectFirst(
-            expectedPeerSigningKey: announcements.single.signingPublicKey,
+            announcement: announcements.single,
             expectedPeerId: invitation.peerId,
             pairingCode: pairingCode,
             identity: _identity!,
@@ -318,7 +318,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
             identity: _identity!,
             identityStore: _identityStore,
             approveFirstContact: approve,
-            announcement: announcements.single,
+            expectedPeerSigningKey: announcements.single.signingPublicKey,
             expectedPeerId: invitation.peerId,
             onStatus: (message) {
               if (mounted) setState(() => _transferStatus = message);
