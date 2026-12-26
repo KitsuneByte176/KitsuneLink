@@ -494,10 +494,13 @@ public final class Engine {
                         javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 300_000);
                 RendezvousClient.publishTls(rendezvousHost, rendezvousPort, token,
                         announcement.encode(), javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 10_000);
+                byte[] signingPublicKey = cfg.deviceKeyPair().getPublic().getEncoded();
+                String fingerprint = HexFormat.ofDelimiter(":").withUpperCase().formatHex(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(signingPublicKey));
                 String invite = NetworkInvitation.encode(cfg.deviceId(),
-                        cfg.deviceKeyPair().getPublic().getEncoded(), rendezvousHost, rendezvousPort,
+                        signingPublicKey, rendezvousHost, rendezvousPort,
                         relayHost, relayPort, token, invitationExpiry);
-                return Json.map("ok", true, "invitation", invite, "expiresAt", invitationExpiry,
+                return Json.map("ok", true, "invitation", invite, "fingerprint", fingerprint, "expiresAt", invitationExpiry,
                         "relay", relayHost + ":" + relayPort,
                         "rendezvous", rendezvousHost + ":" + rendezvousPort,
                         "candidateCount", candidates.size());
