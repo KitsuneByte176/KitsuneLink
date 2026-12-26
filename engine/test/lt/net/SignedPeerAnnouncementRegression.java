@@ -16,6 +16,11 @@ public final class SignedPeerAnnouncementRegression {
         SignedPeerAnnouncement verified = SignedPeerAnnouncement.decodeAndVerify(
                 encoded, identity.id(), identity.signingKey().getPublic().getEncoded(), now + 1);
         if (!verified.candidates().equals(List.of(candidate))) throw new AssertionError("candidate round-trip mismatch");
+        SignedPeerAnnouncement selfSigned = SignedPeerAnnouncement.decodeAndVerifySelfSigned(encoded, now + 1);
+        if (!selfSigned.deviceId().equals(identity.id()))
+            throw new AssertionError("self-signed candidate envelope did not verify its own signature");
+        reject(() -> SignedPeerAnnouncement.decodeAndVerifySelfSigned(tamper(encoded), now + 1),
+                "tampered self-signed announcement accepted");
 
         AnnouncementReplayGuard replay = new AnnouncementReplayGuard();
         if (!replay.accept(verified, now + 1)) throw new AssertionError("first announcement rejected");
@@ -44,6 +49,12 @@ public final class SignedPeerAnnouncementRegression {
             throw new AssertionError("shared Java/Dart protocol vector decoded incorrectly");
 
         System.out.println("SignedPeerAnnouncementRegression: PASS");
+    }
+
+    private static byte[] tamper(byte[] encoded) {
+        byte[] changed = encoded.clone();
+        changed[changed.length - 1] ^= 1;
+        return changed;
     }
 
     private static void reject(Throwing action, String message) throws Exception {
