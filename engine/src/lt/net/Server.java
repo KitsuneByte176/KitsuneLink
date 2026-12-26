@@ -122,11 +122,15 @@ public final class Server {
     public void handleRelayRoom(String relayHost, int relayPort, byte[] roomToken,
                                 javax.net.ssl.SSLSocketFactory socketFactory,
                                 int timeoutMillis) throws IOException {
-        javax.net.ssl.SSLSocket socket = (javax.net.ssl.SSLSocket) socketFactory.createSocket();
-        activeSockets.add(socket);
+        Socket raw = new Socket();
+        activeSockets.add(raw);
+        javax.net.ssl.SSLSocket socket = null;
         boolean handedOff = false;
         try {
-            socket.connect(new InetSocketAddress(relayHost, relayPort), timeoutMillis);
+            raw.connect(new InetSocketAddress(relayHost, relayPort), timeoutMillis);
+            socket = (javax.net.ssl.SSLSocket) socketFactory.createSocket(raw, relayHost, relayPort, true);
+            activeSockets.remove(raw);
+            activeSockets.add(socket);
             socket.setSoTimeout(timeoutMillis);
             javax.net.ssl.SSLParameters tlsParameters = socket.getSSLParameters();
             tlsParameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -139,8 +143,13 @@ public final class Server {
             handleTransport(transport, socket);
         } finally {
             if (!handedOff) {
-                activeSockets.remove(socket);
-                closeQuietly(socket);
+                if (socket != null) {
+                    activeSockets.remove(socket);
+                    closeQuietly(socket);
+                } else {
+                    activeSockets.remove(raw);
+                    closeQuietly(raw);
+                }
             }
         }
     }
