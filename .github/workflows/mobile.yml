@@ -141,7 +141,7 @@ jobs:
           for gradle in candidates:
               source = gradle.read_text()
               pattern = r'(?m)^(\s*compileSdk(?:Version)?\s*(?:=\s*)?)(?:flutter\.compileSdkVersion|[0-9]+)(\s*)$'
-          updated, count = re.subn(pattern, r'\g<1>36\g<2>', source)
+              updated, count = re.subn(pattern, r'\g<1>36\g<2>', source)
               if count:
                   gradle.write_text(updated)
                   changed.append(str(gradle))
