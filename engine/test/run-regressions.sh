@@ -39,7 +39,8 @@ for test in \
   lt.features.SyncEndToEndRegression \
   lt.net.SecureChannelOneTimePairingRegression \
   lt.net.StunClientRegression \
-  lt.net.PeerCandidateRegression; do
+  lt.net.PeerCandidateRegression \
+  lt.net.UdpPathProbeRegression; do
   echo "==> $test"
   java -cp "$OUT" "$test"
 done
