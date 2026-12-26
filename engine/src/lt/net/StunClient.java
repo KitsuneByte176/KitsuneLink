@@ -74,13 +74,13 @@ public final class StunClient {
             int value = offset + 4;
             int padded = (length + 3) & ~3;
             if (value + padded > packet.length) throw new IOException("STUN attribute exceeds message");
-            if (attribute == XOR_MAPPED_ADDRESS) return parseXorMapped(packet, value, length);
+            if (attribute == XOR_MAPPED_ADDRESS) return parseXorMapped(packet, value, length, expectedTransaction);
             offset = value + padded;
         }
         throw new IOException("STUN response did not contain XOR-MAPPED-ADDRESS");
     }
 
-    private static Endpoint parseXorMapped(byte[] packet, int offset, int length) throws IOException {
+    private static Endpoint parseXorMapped(byte[] packet, int offset, int length, byte[] transaction) throws IOException {
         if (length < 8) throw new IOException("Invalid XOR-MAPPED-ADDRESS");
         int family = packet[offset + 1] & 0xff;
         int port = u16(packet, offset + 2) ^ (MAGIC_COOKIE >>> 16);
@@ -92,9 +92,8 @@ public final class StunClient {
             address = Arrays.copyOfRange(packet, offset + 4, offset + 20);
             byte[] mask = new byte[16];
             putInt(mask, 0, MAGIC_COOKIE);
-            // The final 96 mask bits are the transaction ID; it is copied from the response header.
-            // IPv6 decoding is performed by the caller-facing parser below.
-            throw new IOException("IPv6 XOR-MAPPED-ADDRESS requires transaction-aware decoding");
+            System.arraycopy(transaction, 0, mask, 4, 12);
+            for (int i = 0; i < 16; i++) address[i] ^= mask[i];
         } else {
             throw new IOException("Unsupported XOR-MAPPED-ADDRESS family or length");
         }
