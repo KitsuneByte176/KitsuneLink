@@ -85,6 +85,21 @@ void main() {
     );
   });
 
+  test('verifies the shared Java and Flutter signed-announcement vector', () async {
+    const encoded = 'AAAAmktMQTEBABVraXRzdW5lLXZlY3Rvci1kZXZpY2UAAAGjGFxQAAAAAaMYYOPgAAECAwQFBgcICQoLDA0ODwEAFWtpdHN1bmUtdmVjdG9yLWRldmljZQAACzIwMy4wLjExMy43sY8AAAGjGF06YAAsMCowBQYDK2VwAyEAebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQAQNyq7fwXjSyPplelzQzuc1kM3myjO1dtj0nOjTwJVaazCYP7xplrQboGLT6PTEOQPDsW+6kVKgdscwc/7zjA1gw=';
+    final bytes = base64.decode(encoded);
+    final key = base64.decode('MCowBQYDK2VwAyEAebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=');
+    final decoded = await SignedPeerAnnouncement.decodeAndVerify(
+      encoded: bytes,
+      expectedDeviceId: 'kitsune-vector-device',
+      pinnedSigningPublicKey: key,
+      nowEpochMillis: 1800000000001,
+    );
+    expect(decoded.candidates.single.address, '203.0.113.7');
+    expect(decoded.candidates.single.port, 45455);
+    expect(decoded.nonce, List<int>.generate(16, (i) => i));
+  });
+
   test('candidate rejects hostnames and excessive expiry', () {
     final now = 1800000000000;
     expect(() => PeerCandidate(
