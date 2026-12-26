@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -28,7 +29,7 @@ public final class RelayServer implements AutoCloseable {
     private static final int TOKEN_BYTES = 32;
     private static final int MAX_ROOMS = 128;
     private static final int MAX_CONSUMED_TOKENS = 4096;
-    private static final long TOKEN_REPLAY_WINDOW_MILLIS = 10 * 60 * 1000L;
+    private static final long TOKEN_REPLAY_WINDOW_MILLIS = 2 * 60 * 60 * 1000L + 10 * 60 * 1000L;
     private static final long MAX_ROOM_BYTES = 20L * 1024 * 1024 * 1024;
     private static final long MAX_ROOM_MILLIS = 2L * 60 * 60 * 1000;
     private static final int HANDSHAKE_TIMEOUT_MS = 5 * 60_000;
