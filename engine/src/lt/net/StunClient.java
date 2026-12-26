@@ -28,30 +28,70 @@ public final class StunClient {
     private StunClient() {}
 
     public static Endpoint discover(String serverHost, int serverPort, int timeoutMillis) throws IOException {
+        validateTimeout(timeoutMillis);
         if (serverHost == null || serverHost.isBlank()) throw new IllegalArgumentException("STUN host is required");
         if (serverPort < 1 || serverPort > 65535) throw new IllegalArgumentException("Invalid STUN port");
-        if (timeoutMillis < 100 || timeoutMillis > 30_000) throw new IllegalArgumentException("STUN timeout must be 100..30000 ms");
-        InetAddress serverAddress = InetAddress.getByName(serverHost);
+        try (DatagramSocket socket = new DatagramSocket()) {
+            return discover(socket, new InetSocketAddress(serverHost, serverPort), timeoutMillis);
+        }
+    }
+
+    /**
+     * Discovers the mapped endpoint on the caller's already-bound socket.
+     * Keep and reuse this exact socket for UDP probing; using a second socket
+     * can produce a different NAT mapping and an unusable advertised port.
+     */
+    public static Endpoint discover(DatagramSocket socket, InetSocketAddress server,
+                                    int timeoutMillis) throws IOException {
+        if (socket == null || socket.isClosed()) throw new IllegalArgumentException("Open UDP socket required");
+        if (server == null || server.isUnresolved() || server.getPort() < 1)
+            throw new IllegalArgumentException("Resolved STUN endpoint required");
+        validateTimeout(timeoutMillis);
         byte[] transaction = new byte[12];
         RANDOM.nextBytes(transaction);
         byte[] request = new byte[HEADER_LENGTH];
-        request[0] = 0;
-        request[1] = 1;
-        request[2] = 0;
-        request[3] = 0;
+        request[0] = 0; request[1] = 1;
         putInt(request, 4, MAGIC_COOKIE);
         System.arraycopy(transaction, 0, request, 8, transaction.length);
-
-        try (DatagramSocket socket = new DatagramSocket()) {
+        int previousTimeout = socket.getSoTimeout();
+        try {
             socket.setSoTimeout(timeoutMillis);
-            socket.send(new DatagramPacket(request, request.length, serverAddress, serverPort));
+            socket.send(new DatagramPacket(request, request.length, server));
+            long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
             byte[] buffer = new byte[2048];
-            DatagramPacket response = new DatagramPacket(buffer, buffer.length);
-            socket.receive(response);
-            if (!response.getAddress().equals(serverAddress) || response.getPort() != serverPort)
-                throw new IOException("STUN response came from an unexpected endpoint");
-            return parseResponse(Arrays.copyOf(response.getData(), response.getLength()), transaction);
+            while (System.nanoTime() < deadline) {
+                DatagramPacket response = new DatagramPacket(buffer, buffer.length);
+                try {
+                    socket.receive(response);
+                } catch (SocketTimeoutException timeout) {
+                    throw timeout;
+                }
+                if (!response.getAddress().equals(server.getAddress()) || response.getPort() != server.getPort())
+                    continue;
+                return parseResponse(Arrays.copyOf(response.getData(), response.getLength()), transaction);
+            }
+            throw new SocketTimeoutException("STUN response timed out");
+        } finally {
+            if (!socket.isClosed()) socket.setSoTimeout(previousTimeout);
         }
+    }
+
+    /** Tries independent STUN servers on one bound socket, returning the first valid mapping. */
+    public static Endpoint discoverAny(DatagramSocket socket, java.util.List<InetSocketAddress> servers,
+                                       int timeoutPerServerMillis) throws IOException {
+        if (servers == null || servers.isEmpty() || servers.size() > 8)
+            throw new IllegalArgumentException("Provide 1..8 STUN servers");
+        IOException last = null;
+        for (InetSocketAddress server : servers) {
+            try { return discover(socket, server, timeoutPerServerMillis); }
+            catch (IOException failure) { last = failure; }
+        }
+        throw new IOException("All configured STUN servers failed", last);
+    }
+
+    private static void validateTimeout(int timeoutMillis) {
+        if (timeoutMillis < 100 || timeoutMillis > 30_000)
+            throw new IllegalArgumentException("STUN timeout must be 100..30000 ms");
     }
 
     static Endpoint parseResponse(byte[] packet, byte[] expectedTransaction) throws IOException {
