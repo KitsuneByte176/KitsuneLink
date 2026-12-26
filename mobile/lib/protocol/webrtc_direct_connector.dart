@@ -30,6 +30,7 @@ abstract final class WebRtcDirectConnector {
     RTCPeerConnection? peer;
     RTCDataChannel? channel;
     WebRtcDataChannelLtf2Transport? transport;
+    Timer? keepaliveTimer;
     var channelOpened = false;
     try {
       peer = await createPeerConnection({
@@ -98,8 +99,10 @@ abstract final class WebRtcDirectConnector {
       transport = WebRtcDataChannelLtf2Transport(
         channel,
         onClose: () async {
+          keepaliveTimer?.cancel();
           await peer?.close();
           await peer?.dispose();
+          await signalingSession.close();
         },
       );
 
@@ -117,7 +120,68 @@ abstract final class WebRtcDirectConnector {
         expectedPeerId: expectedPeerId,
         expectedPeerSigningKey: announcement.signingPublicKey,
       );
-      await signalingSession.close();
+      var signalingTail = Future<void>.value();
+      Future<Map<String, dynamic>> serializedSignalRequest(
+        Map<String, Object?> request,
+      ) {
+        final result = Completer<Map<String, dynamic>>();
+        signalingTail = signalingTail.then((_) async {
+          try {
+            result.complete(await signalingSession.request(request));
+          } catch (error, stack) {
+            result.completeError(error, stack);
+          }
+        });
+        return result.future;
+      }
+
+      var restartInProgress = false;
+      Future<void> restartIce() async {
+        if (restartInProgress) return;
+        restartInProgress = true;
+        try {
+          onStatus?.call('Network changed; rebuilding the direct ICE path…');
+          await peer!.restartIce();
+          final restartOffer = await peer.createOffer();
+          await peer.setLocalDescription(restartOffer);
+          await _waitForIceGathering(peer);
+          final restartSdp = (await peer.getLocalDescription())?.sdp;
+          if (restartSdp == null || restartSdp.isEmpty || restartSdp.length > _maxSdpChars) {
+            throw const FormatException('Invalid ICE restart offer');
+          }
+          final restartResponse = await serializedSignalRequest({
+            'op': 'network.webrtc.restart',
+            'sdp': restartSdp,
+          });
+          if (restartResponse['ok'] != true ||
+              restartResponse['op'] != 'network.webrtc.restart.answer' ||
+              restartResponse['sdp'] is! String) {
+            throw const FormatException('Desktop rejected the ICE restart');
+          }
+          await peer.setRemoteDescription(
+            RTCSessionDescription(restartResponse['sdp'] as String, 'answer'),
+          );
+          onStatus?.call('Direct WebRTC path recovered.');
+        } catch (_) {
+          onStatus?.call('Direct WebRTC recovery failed; the current transfer may need to resume.');
+        } finally {
+          restartInProgress = false;
+        }
+      }
+
+      peer.onIceConnectionState = (state) {
+        if (state == RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
+            state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+          unawaited(restartIce());
+        }
+      };
+      keepaliveTimer = Timer.periodic(const Duration(seconds: 25), (_) async {
+        try {
+          await serializedSignalRequest({'op': 'network.webrtc.keepalive'});
+        } catch (_) {
+          keepaliveTimer?.cancel();
+        }
+      });
       onStatus?.call('Direct WebRTC file-transfer path ready.');
       return directSession;
     } catch (error) {
@@ -130,5 +194,22 @@ abstract final class WebRtcDirectConnector {
       onStatus?.call('Direct WebRTC path unavailable; keeping TCP/relay connection.');
       return null;
     }
+  }
+
+  static Future<void> _waitForIceGathering(RTCPeerConnection peer) async {
+    if (peer.iceGatheringState ==
+        RTCIceGatheringState.RTCIceGatheringStateComplete) return;
+    final gathered = Completer<void>();
+    peer.onIceGatheringState = (state) {
+      if (state == RTCIceGatheringState.RTCIceGatheringStateComplete &&
+          !gathered.isCompleted) {
+        gathered.complete();
+      }
+    };
+    if (peer.iceGatheringState ==
+        RTCIceGatheringState.RTCIceGatheringStateComplete) {
+      gathered.complete();
+    }
+    await gathered.future.timeout(const Duration(seconds: 9));
   }
 }
