@@ -30,11 +30,12 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
         abort();
         return;
       }
-      if (_pending.length >= _maxQueuedMessages) {
+      if (_queuedMessages >= _maxQueuedMessages) {
         _input.addError(const StateError('WebRTC receive queue exceeded its 4 MiB bound'));
         abort();
         return;
       }
+      _queuedMessages++;
       _pending.add(bytes);
       _drainInput();
     };
@@ -58,9 +59,13 @@ class WebRtcDataChannelLtf2Transport implements Ltf2ByteTransport {
   Future<void> _sendTail = Future<void>.value();
   bool _closed = false;
   bool _inputClosed = false;
+  int _queuedMessages = 0;
 
   @override
-  Stream<List<int>> get input => _input.stream;
+  Stream<List<int>> get input => _input.stream.map((chunk) {
+    _queuedMessages--;
+    return chunk;
+  });
 
   @override
   void add(List<int> bytes) {
