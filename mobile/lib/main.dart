@@ -155,7 +155,7 @@ class _MobileHomePageState extends State<MobileHomePage> {
                 title: const Text('Verify this desktop'),
                 content: Text(
                   'You are pairing with $peerName. Compare this fingerprint '
-                  'with the desktop if it displays one:\\n\\n$fingerprint\\n\\n'
+                  'with the desktop if it displays one:\n\n$fingerprint\n\n'
                   'Only approve if this is the computer you intended to connect to.',
                 ),
                 actions: [
