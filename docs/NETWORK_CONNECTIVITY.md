@@ -40,8 +40,15 @@ The current NET-4 code provides a bounded simultaneous UDP path probe for exchan
 - No unauthenticated endpoint may trigger a file transfer.
 - Never disable host firewalls or silently open router ports.
 - Preserve LTF2 transcript signatures, pairing authentication, peer-key pinning and encrypted frames.
+- Sign rendezvous announcements with the same persistent Ed25519 device identity used by LTF2; verify against the already pinned public key before using any candidate.
+- Enforce short announcement lifetimes, bounded candidate counts, numeric IP-only endpoints, nonce-based replay rejection and bounded memory.
+- Signalling metadata is not a pairing credential and must never replace the authenticated LTF2 handshake.
 - Bound connection attempts, packet sizes, candidate counts, retries and memory.
 - Avoid logging pairing codes, private keys, file contents or full invitation secrets.
+
+## NET-6 security implementation
+
+Java and Flutter now have matching signed-announcement formats. The signed canonical payload binds the device ID, validity window, 128-bit nonce, candidate list and Ed25519 public key. Verification requires the expected device ID and the previously pinned public key. Both clients include bounded in-memory replay guards. The Java and Flutter regression suites cover signature tampering, identity/key substitution, expiry and replay. The announcement is only a signed rendezvous hint: it does not itself authorize a transfer; the normal encrypted LTF2 pairing handshake remains mandatory.
 
 ## Release gates
 
