@@ -8,6 +8,7 @@ import lt.net.PeerCandidate;
 import lt.net.SignedPeerAnnouncement;
 import lt.net.RendezvousClient;
 import lt.net.NetworkInvitation;
+import lt.net.StunCandidateGatherer;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -89,6 +90,7 @@ public final class Engine {
     private final Map<String, Long> lastPokeAt = new ConcurrentHashMap<>();
     private Server server;
     private ApiServer api;
+    private volatile DatagramSocket invitationStunSocket;
 
     public Engine(Config cfg, int tcpPort, int apiPort, int discoveryPort, Map<String, String> options) {
         this.cfg = cfg;
@@ -217,6 +219,9 @@ public final class Engine {
         }
         if (server != null) server.stop();
         if (api != null) api.stop();
+        DatagramSocket stunSocket = invitationStunSocket;
+        invitationStunSocket = null;
+        if (stunSocket != null) stunSocket.close();
         scheduler.shutdownNow();
         pool.shutdownNow();
     }
@@ -485,9 +490,9 @@ public final class Engine {
             new SecureRandom().nextBytes(token);
             long now = System.currentTimeMillis();
             long invitationExpiry = now + 5 * 60 * 1000L;
+            StunCandidateGatherer.Result stunResult = null;
             try {
                 List<PeerCandidate> candidates = localNetworkCandidates(cfg.deviceId(), tcpPort, now + 4 * 60 * 1000L);
-                SignedPeerAnnouncement announcement = SignedPeerAnnouncement.create(identity(), candidates, now);
                 // Join the relay as receiver before publishing the invitation. The relay
                 // is optional and self-hostable; no file bytes reach rendezvous.
                 javax.net.ssl.SSLContext tlsContext = javax.net.ssl.SSLContext.getDefault();
@@ -508,8 +513,33 @@ public final class Engine {
                 }
                 server.startRelayRoom(relayHost, relayPort, token,
                         tlsContext.getSocketFactory(), 300_000);
+                // STUN discovers a UDP-only server-reflexive candidate. It must never
+                // be attempted as a TCP/LTF2 socket; the mobile TCP path filters it.
+                // Keep the bound UDP socket alive for subsequent NET-4 connectivity checks.
+                if (candidates.size() < SignedPeerAnnouncement.MAX_CANDIDATES) {
+                    try {
+                        stunResult = StunCandidateGatherer.discover(cfg.deviceId(), now + 4 * 60 * 1000L, 1200);
+                        candidates.add(stunResult.candidate());
+                    } catch (IOException stunFailure) {
+                        log("STUN discovery unavailable; invitation will contain host candidates only: " + stunFailure.getMessage());
+                    }
+                }
+                SignedPeerAnnouncement announcement = SignedPeerAnnouncement.create(identity(), candidates, now);
                 RendezvousClient.publishTls(rendezvousHost, rendezvousPort, token,
                         announcement.encode(), javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 10_000);
+                if (stunResult != null) {
+                    DatagramSocket nextSocket = stunResult.socket();
+                    DatagramSocket previousSocket = invitationStunSocket;
+                    invitationStunSocket = nextSocket;
+                    stunResult = null; // Engine owns the socket until invitation expiry/shutdown.
+                    if (previousSocket != null) previousSocket.close();
+                    scheduler.schedule(() -> {
+                        if (invitationStunSocket == nextSocket) {
+                            invitationStunSocket = null;
+                            nextSocket.close();
+                        }
+                    }, 4, TimeUnit.MINUTES);
+                }
                 byte[] signingPublicKey = cfg.deviceKeyPair().getPublic().getEncoded();
                 String fingerprint = HexFormat.ofDelimiter(":").withUpperCase().formatHex(
                         java.security.MessageDigest.getInstance("SHA-256").digest(signingPublicKey));
@@ -523,6 +553,7 @@ public final class Engine {
             } catch (Exception failure) {
                 throw new ApiError(502, "Could not create network invitation: " + failure.getMessage());
             } finally {
+                if (stunResult != null) stunResult.close();
                 Arrays.fill(token, (byte) 0);
             }
         });
