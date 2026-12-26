@@ -32,8 +32,9 @@ class PeerCandidate {
       throw const FormatException('Invalid or expired peer candidate');
     }
     final parsed = InternetAddress.tryParse(address);
-    if (parsed == null || parsed.address != address) {
-      throw const FormatException('Peer candidate must use a canonical numeric IP address');
+    if (parsed == null ||
+        (parsed.type == InternetAddressType.IPv4 && parsed.address != address)) {
+      throw const FormatException('Peer candidate must use a numeric IP address');
     }
   }
 }
