@@ -122,9 +122,24 @@ public final class Server {
     public void handleRelayRoom(String relayHost, int relayPort, byte[] roomToken,
                                 javax.net.ssl.SSLSocketFactory socketFactory,
                                 int timeoutMillis) throws IOException {
-        PeerTransport transport = RelayPeerTransport.connectTls(
-                relayHost, relayPort, roomToken, 1, socketFactory, timeoutMillis);
-        handleTransport(transport);
+        javax.net.ssl.SSLSocket socket = (javax.net.ssl.SSLSocket) socketFactory.createSocket();
+        activeSockets.add(socket);
+        boolean handedOff = false;
+        try {
+            socket.connect(new InetSocketAddress(relayHost, relayPort), timeoutMillis);
+            socket.setSoTimeout(timeoutMillis);
+            socket.setEnabledProtocols(java.util.Arrays.stream(socket.getSupportedProtocols())
+                    .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
+            socket.startHandshake();
+            PeerTransport transport = RelayPeerTransport.connect(socket, roomToken, 1, timeoutMillis);
+            handedOff = true;
+            handleTransport(transport, socket);
+        } finally {
+            if (!handedOff) {
+                activeSockets.remove(socket);
+                closeQuietly(socket);
+            }
+        }
     }
 
     /**
@@ -136,15 +151,20 @@ public final class Server {
                                int timeoutMillis) {
         byte[] token = roomToken == null ? null : roomToken.clone();
         if (token == null || token.length != 32) throw new IllegalArgumentException("Relay room token must be 32 bytes");
-        sessions.execute(() -> {
-            try {
-                handleRelayRoom(relayHost, relayPort, token, socketFactory, timeoutMillis);
-            } catch (IOException failure) {
-                Engine.log("Optional relay session could not be started: " + failure.getClass().getSimpleName());
-            } finally {
-                java.util.Arrays.fill(token, (byte) 0);
-            }
-        });
+        try {
+            sessions.execute(() -> {
+                try {
+                    handleRelayRoom(relayHost, relayPort, token, socketFactory, timeoutMillis);
+                } catch (IOException failure) {
+                    Engine.log("Optional relay session could not be started: " + failure.getClass().getSimpleName());
+                } finally {
+                    java.util.Arrays.fill(token, (byte) 0);
+                }
+            });
+        } catch (RejectedExecutionException overloaded) {
+            java.util.Arrays.fill(token, (byte) 0);
+            throw overloaded;
+        }
     }
 
     private void handleTransport(PeerTransport transport, Socket acceptedSocket) {
