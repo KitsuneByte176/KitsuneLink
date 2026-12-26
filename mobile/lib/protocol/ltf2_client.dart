@@ -130,6 +130,7 @@ abstract final class Ltf2Client {
     Duration timeout = const Duration(milliseconds: 1200),
   }) async {
     if (candidate.kind != PeerCandidateKind.serverReflexive) return false;
+    candidate.validate(DateTime.now().millisecondsSinceEpoch);
     final address = InternetAddress.tryParse(candidate.address);
     if (address == null || candidate.port < 1 || candidate.port > 65535) {
       throw const FormatException('Invalid server-reflexive UDP candidate');
