@@ -126,7 +126,7 @@ abstract final class Ltf2TransferSender {
 
   static String _safeName(String raw) {
     final leaf = raw.replaceAll(String.fromCharCode(92), '/').split('/').last;
-    final cleaned = leaf.replaceAll(RegExp(r'[\\x00-\\x1f\\x7f]'), '').trim();
+    final cleaned = leaf.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '').trim();
     if (cleaned.isEmpty || cleaned == '.' || cleaned == '..') {
       throw ArgumentError('A selected file has an invalid name.');
     }
