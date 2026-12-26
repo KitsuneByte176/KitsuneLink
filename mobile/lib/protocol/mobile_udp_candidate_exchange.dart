@@ -1,15 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'signed_peer_announcement.dart';
+import '../security/secure_identity_store.dart';
 import 'ltf2_client.dart';
+import 'signed_peer_announcement.dart';
 import 'stun_client.dart';
 import 'udp_path_probe.dart';
-import '../security/secure_identity_store.dart';
 
-/// Publishes a phone-owned, short-lived UDP candidate and runs a simultaneous
-/// reachability check against the desktop's signed server-reflexive candidate.
-/// This is diagnostic connectivity only; it never carries LTF2 or file data.
+/// Sends a phone-owned, short-lived UDP candidate over authenticated LTF2 and
+/// runs a simultaneous reachability check against the desktop's signed STUN
+/// candidate. This check never carries LTF2 frames or file data.
 abstract final class MobileUdpCandidateExchange {
   static Future<bool> publishAndProbe({
     required Ltf2Session session,
