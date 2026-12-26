@@ -32,6 +32,17 @@ java -cp build/relay lt.net.RelayServer relay.p12 45457
 
 Expose only the configured TLS port through the host firewall. Do not expose the keystore or its password. Use a process supervisor and keep the JRE patched. The server currently has in-memory rooms only; restart drops all active rooms.
 
+## Optional rendezvous service
+
+The same PKCS12 keystore can be used by the metadata-only rendezvous service. Run it as a separate process:
+
+```bash
+KITSUNELINK_RELAY_KEYSTORE_PASSWORD='CHANGE-THIS-KEYSTORE-PASSWORD' \
+java -cp build/relay lt.net.RendezvousServer relay.p12 45458
+```
+
+The rendezvous service stores at most two signed announcement envelopes per random 32-byte invitation token, for five minutes, with a 10,000-room cap. It stores the envelopes in memory only. It does not validate device trust on behalf of clients: each client must verify the returned announcement against the expected device ID and already-pinned Ed25519 key before using its candidates.
+
 ## Current limits
 
 - TLS 1.2/1.3 listener; clients must validate the relay certificate.
@@ -40,7 +51,8 @@ Expose only the configured TLS port through the host firewall. Do not expose the
 - 30-second pairing wait, 120-second idle timeout.
 - 20 GiB maximum forwarded bytes per room and two-hour maximum room age.
 - No file persistence and no payload inspection.
-- No public hosted relay is provided by this repository.
+- No public hosted relay or rendezvous endpoint is provided by this repository.
+- The Java and Flutter protocol clients exist, but the app UI does not yet provision invitation tokens or automatically orchestrate rendezvous, direct attempts and relay fallback.
 
 ## Important integration status
 
