@@ -10,7 +10,7 @@ import java.util.Arrays;
 public final class StunCandidateGathererRegression {
     public static void main(String[] args) throws Exception {
         String previous = System.getProperty("kitsunelink.stun.servers");
-        try (DatagramSocket stun = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+        try (DatagramSocket stun = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"))) {
             System.setProperty("kitsunelink.stun.servers", "127.0.0.1:" + stun.getLocalPort());
             Thread responder = new Thread(() -> {
                 try {
