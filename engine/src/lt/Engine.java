@@ -89,6 +89,7 @@ public final class Engine {
     private final Map<String, Supplier<Object>> stateParts = new LinkedHashMap<>();
     private final List<Feature> features = new ArrayList<>();
     private final Map<String, Long> lastPokeAt = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastUdpCandidateProbeAt = new ConcurrentHashMap<>();
     private Server server;
     private ApiServer api;
     private volatile DatagramSocket invitationStunSocket;
@@ -486,6 +487,19 @@ public final class Engine {
             if (socket == null || socket.isClosed()) {
                 session.ch.sendJson(Json.map("ok", false, "op", "network.udpCandidate.unavailable"));
                 return;
+            }
+            long now = System.currentTimeMillis();
+            synchronized (lastUdpCandidateProbeAt) {
+                Long previous = lastUdpCandidateProbeAt.get(session.ch.peerId);
+                if (previous != null && now - previous < 15_000) {
+                    session.ch.sendJson(Json.map("ok", false, "op", "network.udpCandidate.rateLimited"));
+                    return;
+                }
+                lastUdpCandidateProbeAt.put(session.ch.peerId, now);
+                if (lastUdpCandidateProbeAt.size() > 1024) {
+                    long cutoff = now - 60_000;
+                    lastUdpCandidateProbeAt.entrySet().removeIf(entry -> entry.getValue() < cutoff);
+                }
             }
             session.ch.sendJson(Json.map("ok", true, "op", "network.udpCandidate.accepted"));
             try {
