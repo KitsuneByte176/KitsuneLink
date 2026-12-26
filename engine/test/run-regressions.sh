@@ -42,7 +42,7 @@ for test in \
   lt.net.PeerCandidateRegression \
   lt.net.UdpPathProbeRegression \
   lt.net.SignedPeerAnnouncementRegression \
-  lt.net.RelayServerRegression \\
+  lt.net.RelayServerRegression \
   lt.net.RendezvousServerRegression; do
   echo "==> $test"
   java -cp "$OUT" "$test"
