@@ -95,9 +95,36 @@ abstract final class Ltf2Client {
     );
   }
 
-  /// Tries signed, unexpired direct TCP candidates first. Relay is attempted
-  /// only when every direct TCP socket connection fails; authentication
-  /// failures after a direct socket connects are never silently downgraded.
+  /// Returns only host candidates, which represent the current TCP/LTF2
+  /// endpoint. Server-reflexive candidates are STUN-discovered UDP mappings
+  /// and must be used only by UDP connectivity checks, never Socket.connect.
+  static List<PeerCandidate> selectDirectTcpCandidates({
+    required SignedPeerAnnouncement announcement,
+    required String expectedPeerId,
+    required int nowEpochMillis,
+  }) {
+    if (announcement.deviceId != expectedPeerId ||
+        announcement.expiresAtEpochMillis <= nowEpochMillis ||
+        announcement.candidates.isEmpty ||
+        announcement.candidates.length > SignedPeerAnnouncement.maxCandidates) {
+      throw const FormatException('Signed peer announcement is invalid or expired');
+    }
+    final selected = <PeerCandidate>[];
+    for (final candidate in announcement.candidates) {
+      candidate.validate(nowEpochMillis);
+      if (candidate.deviceId != expectedPeerId) {
+        throw const FormatException('Candidate belongs to a different peer');
+      }
+      if (candidate.kind == PeerCandidateKind.host) selected.add(candidate);
+    }
+    selected.sort((a, b) => a.kind.index.compareTo(b.kind.index));
+    return List.unmodifiable(selected);
+  }
+
+  /// Tries signed, unexpired direct TCP candidates first. STUN UDP candidates
+  /// are deliberately excluded until a UDP connectivity-check transport exists.
+  /// Relay is attempted only when every direct TCP socket connection fails;
+  /// authentication failures after a direct socket connects are never silently downgraded.
   static Future<Ltf2Session> connectDirectFirst({
     required SignedPeerAnnouncement announcement,
     required String expectedPeerId,
@@ -113,18 +140,11 @@ abstract final class Ltf2Client {
     String deviceName = 'KitsuneLink Mobile',
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (announcement.deviceId != expectedPeerId ||
-        announcement.expiresAtEpochMillis <= now ||
-        announcement.candidates.isEmpty ||
-        announcement.candidates.length > SignedPeerAnnouncement.maxCandidates) {
-      throw const FormatException('Signed peer announcement is invalid or expired');
-    }
-    final usable = announcement.candidates.where((candidate) {
-      candidate.validate(now);
-      return candidate.deviceId == expectedPeerId;
-    }).toList()
-      ..sort((a, b) => a.kind.index.compareTo(b.kind.index));
-    if (usable.isEmpty) throw const SocketException('No valid candidate for the expected peer');
+    final usable = selectDirectTcpCandidates(
+      announcement: announcement,
+      expectedPeerId: expectedPeerId,
+      nowEpochMillis: now,
+    );
     Object? lastConnectFailure;
     // Bound the direct attempt budget. Stale or private candidates must not
     // delay the relay fallback by multiplying long socket timeouts.
