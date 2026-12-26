@@ -11,7 +11,7 @@ import lt.net.NetworkInvitation;
 import lt.net.StunCandidateGatherer;
 import lt.net.UdpPathProbe;
 import lt.net.PeerTransport;
-import lt.net.WebRtcAnswerSession;
+import lt.net.DirectTransportProvider;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -93,7 +93,8 @@ public final class Engine {
     private final Map<String, Long> lastPokeAt = new ConcurrentHashMap<>();
     private final Map<String, Long> lastUdpCandidateProbeAt = new ConcurrentHashMap<>();
     private final Map<String, Long> lastWebRtcOfferAt = new ConcurrentHashMap<>();
-    private final Map<String, WebRtcAnswerSession> webRtcDirectSessions = new ConcurrentHashMap<>();
+    private final Map<String, DirectTransportProvider.Session> webRtcDirectSessions = new ConcurrentHashMap<>();
+    private final DirectTransportProvider directTransportProvider;
     private final Set<DatagramSocket> activeUdpCandidateProbes = ConcurrentHashMap.newKeySet();
     private Server server;
     private ApiServer api;
@@ -125,6 +126,8 @@ public final class Engine {
                 new ThreadPoolExecutor.CallerRunsPolicy());
         this.throttle = new Throttle(cfg);
         this.scheduler = Executors.newScheduledThreadPool(1, daemon);
+        this.directTransportProvider = ServiceLoader.load(DirectTransportProvider.class)
+                .findFirst().orElse(null);
     }
 
     static byte[] wakeOnLanPacket(String mac) {
@@ -234,7 +237,7 @@ public final class Engine {
     }
 
     public void stop() {
-        for (WebRtcAnswerSession direct : webRtcDirectSessions.values()) {
+        for (DirectTransportProvider.Session direct : webRtcDirectSessions.values()) {
             try { direct.close(); } catch (RuntimeException ignored) { }
         }
         webRtcDirectSessions.clear();
@@ -495,8 +498,12 @@ public final class Engine {
             if (!session.ch.encrypted)
                 throw new IOException("WebRTC signaling requires an encrypted LTF2 session");
             String sdp = Json.str(req, "sdp", "");
-            if (sdp.isBlank() || sdp.length() > WebRtcAnswerSession.MAX_SDP_CHARS)
+            if (sdp.isBlank() || sdp.length() > 256 * 1024)
                 throw new IOException("Invalid or oversized WebRTC offer");
+            if (directTransportProvider == null) {
+                session.ch.sendJson(Json.map("ok", false, "op", "network.webrtc.unavailable"));
+                return;
+            }
             long now = System.currentTimeMillis();
             synchronized (lastWebRtcOfferAt) {
                 Long previous = lastWebRtcOfferAt.get(session.ch.peerId);
@@ -510,14 +517,20 @@ public final class Engine {
                     lastWebRtcOfferAt.entrySet().removeIf(entry -> entry.getValue() < cutoff);
                 }
             }
-            WebRtcAnswerSession.Answered answered = WebRtcAnswerSession.answer(this, sdp);
-            WebRtcAnswerSession previous = webRtcDirectSessions.put(session.ch.peerId, answered.session());
+            DirectTransportProvider.Session answered = directTransportProvider.answer(
+                    session.ch.peerId, sdp, incoming -> {
+                        try { acceptWebRtcTransport(incoming); }
+                        catch (IOException rejected) {
+                            log("Could not accept WebRTC LTF2 channel: " + rejected.getMessage());
+                        }
+                    });
+            DirectTransportProvider.Session previous = webRtcDirectSessions.put(session.ch.peerId, answered);
             if (previous != null) previous.close();
             try {
-                session.ch.sendJson(Json.map("ok", true, "op", "network.webrtc.answer", "sdp", answered.sdp()));
+                session.ch.sendJson(Json.map("ok", true, "op", "network.webrtc.answer", "sdp", answered.answerSdp()));
             } catch (IOException sendFailure) {
-                webRtcDirectSessions.remove(session.ch.peerId, answered.session());
-                answered.session().close();
+                webRtcDirectSessions.remove(session.ch.peerId, answered);
+                answered.close();
                 throw sendFailure;
             }
         });
