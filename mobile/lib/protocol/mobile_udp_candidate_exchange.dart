@@ -17,6 +17,17 @@ abstract final class MobileUdpCandidateExchange {
     required MobileIdentity identity,
     Duration probeTimeout = const Duration(seconds: 4),
   }) async {
+    final usableRemoteCandidates = <PeerCandidate>[];
+    for (final remote in desktopAnnouncement.candidates) {
+      if (remote.kind != PeerCandidateKind.serverReflexive ||
+          remote.expiresAtEpochMillis <= DateTime.now().millisecondsSinceEpoch) continue;
+      final address = InternetAddress.tryParse(remote.address);
+      if (address != null && StunClient.isPublicEndpoint(address)) {
+        usableRemoteCandidates.add(remote);
+      }
+    }
+    if (usableRemoteCandidates.isEmpty) return false;
+
     RawDatagramSocket? socket;
     try {
       socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
@@ -77,13 +88,8 @@ abstract final class MobileUdpCandidateExchange {
 
       // The desktop probes from its retained STUN socket. Both endpoints send
       // and answer KLP1 checks concurrently over the authenticated session.
-      final remoteCandidates = desktopAnnouncement.candidates.where(
-        (item) => item.kind == PeerCandidateKind.serverReflexive,
-      );
-      for (final remote in remoteCandidates) {
-        final address = InternetAddress.tryParse(remote.address);
-        if (address == null || !StunClient.isPublicEndpoint(address) ||
-            remote.expiresAtEpochMillis <= now) continue;
+      for (final remote in usableRemoteCandidates) {
+        final address = InternetAddress.tryParse(remote.address)!;
         final reachable = await UdpPathProbe.probe(
           socket: socket,
           remoteAddress: address,
