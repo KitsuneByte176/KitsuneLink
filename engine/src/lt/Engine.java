@@ -93,6 +93,7 @@ public final class Engine {
     private final Map<String, Long> lastPokeAt = new ConcurrentHashMap<>();
     private final Map<String, Long> lastUdpCandidateProbeAt = new ConcurrentHashMap<>();
     private final Map<String, Long> lastWebRtcOfferAt = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastWebRtcRestartAt = new ConcurrentHashMap<>();
     private final Map<String, DirectTransportProvider.Session> webRtcDirectSessions = new ConcurrentHashMap<>();
     private final DirectTransportProvider directTransportProvider;
     private final Set<DatagramSocket> activeUdpCandidateProbes = ConcurrentHashMap.newKeySet();
@@ -493,6 +494,38 @@ public final class Engine {
             if (nonce.isBlank() || nonce.length() > 96) throw new IOException("Invalid poke nonce");
             notifyUser("KitsuneLink poke", session.ch.peerName + " sent you a friendly poke.", false);
             session.ch.sendJson(Json.map("ok", true, "op", "diag.poked", "nonce", nonce));
+        });
+        registerOp("network.webrtc.keepalive", (session, req) -> {
+            if (!session.ch.encrypted)
+                throw new IOException("WebRTC signaling keepalive requires encryption");
+            if (!webRtcDirectSessions.containsKey(session.ch.peerId))
+                throw new IOException("No direct WebRTC session is active");
+            session.ch.sendJson(Json.map("ok", true, "op", "network.webrtc.keepalive"));
+        });
+        registerOp("network.webrtc.restart", (session, req) -> {
+            if (!session.ch.encrypted)
+                throw new IOException("ICE restart signaling requires encryption");
+            String sdp = Json.str(req, "sdp", "");
+            if (sdp.isBlank() || sdp.length() > 256 * 1024)
+                throw new IOException("Invalid or oversized ICE restart offer");
+            DirectTransportProvider.Session direct = webRtcDirectSessions.get(session.ch.peerId);
+            if (direct == null) {
+                session.ch.sendJson(Json.map("ok", false, "op", "network.webrtc.unavailable"));
+                return;
+            }
+            long now = System.currentTimeMillis();
+            synchronized (lastWebRtcRestartAt) {
+                Long previous = lastWebRtcRestartAt.get(session.ch.peerId);
+                if (previous != null && now - previous < 10_000)
+                    throw new IOException("An ICE restart was recently attempted; wait before retrying");
+                lastWebRtcRestartAt.put(session.ch.peerId, now);
+                if (lastWebRtcRestartAt.size() > 1024) {
+                    long cutoff = now - 60_000;
+                    lastWebRtcRestartAt.entrySet().removeIf(entry -> entry.getValue() < cutoff);
+                }
+            }
+            String answer = direct.restart(sdp);
+            session.ch.sendJson(Json.map("ok", true, "op", "network.webrtc.restart.answer", "sdp", answer));
         });
         registerOp("network.webrtc.offer", (session, req) -> {
             if (!session.ch.encrypted)
