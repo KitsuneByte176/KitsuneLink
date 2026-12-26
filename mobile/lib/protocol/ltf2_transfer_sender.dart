@@ -20,6 +20,27 @@ abstract final class Ltf2TransferSender {
     required List<PlatformFile> selected,
     required TransferProgress onProgress,
   }) async {
+    try {
+      await _sendFilesOnce(session: session, selected: selected, onProgress: onProgress);
+    } on Ltf2TransportException {
+      final fallback = session.takeFallback();
+      if (fallback == null) rethrow;
+      await session.close();
+      try {
+        // The desktop's persisted partial-transfer state returns its last
+        // receiver-confirmed offset, so retrying does not duplicate accepted bytes.
+        await _sendFilesOnce(session: fallback, selected: selected, onProgress: onProgress);
+      } finally {
+        await fallback.close();
+      }
+    }
+  }
+
+  static Future<void> _sendFilesOnce({
+    required Ltf2Session session,
+    required List<PlatformFile> selected,
+    required TransferProgress onProgress,
+  }) async {
     if (selected.isEmpty || selected.length > _maxFiles) {
       throw ArgumentError('Choose between 1 and $_maxFiles files.');
     }
