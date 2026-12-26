@@ -490,8 +490,18 @@ public final class Engine {
                 SignedPeerAnnouncement announcement = SignedPeerAnnouncement.create(identity(), candidates, now);
                 // Join the relay as receiver before publishing the invitation. The relay
                 // is optional and self-hostable; no file bytes reach rendezvous.
+                javax.net.ssl.SSLContext tlsContext = javax.net.ssl.SSLContext.getDefault();
+                // Fail the UI request early if the relay hostname, TLS certificate,
+                // or public listener is not reachable; do not issue a broken invite.
+                try (javax.net.ssl.SSLSocket probe = (javax.net.ssl.SSLSocket) tlsContext.getSocketFactory().createSocket()) {
+                    probe.connect(new InetSocketAddress(relayHost, relayPort), 10_000);
+                    probe.setSoTimeout(10_000);
+                    probe.setEnabledProtocols(Arrays.stream(probe.getSupportedProtocols())
+                            .filter(p -> p.equals("TLSv1.3") || p.equals("TLSv1.2")).toArray(String[]::new));
+                    probe.startHandshake();
+                }
                 server.startRelayRoom(relayHost, relayPort, token,
-                        javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 300_000);
+                        tlsContext.getSocketFactory(), 300_000);
                 RendezvousClient.publishTls(rendezvousHost, rendezvousPort, token,
                         announcement.encode(), javax.net.ssl.SSLContext.getDefault().getSocketFactory(), 10_000);
                 byte[] signingPublicKey = cfg.deviceKeyPair().getPublic().getEncoded();
