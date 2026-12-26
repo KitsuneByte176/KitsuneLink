@@ -82,6 +82,8 @@ abstract final class MobileUdpCandidateExchange {
       return false;
     } on TimeoutException {
       return false;
+    } on Exception {
+      return false;
     } finally {
       socket.close();
     }
