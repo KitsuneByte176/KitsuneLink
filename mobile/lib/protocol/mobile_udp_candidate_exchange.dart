@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'network_invitation.dart';
-import 'rendezvous_client.dart';
 import 'signed_peer_announcement.dart';
+import 'ltf2_client.dart';
 import 'stun_client.dart';
 import 'udp_path_probe.dart';
 import '../security/secure_identity_store.dart';
@@ -13,7 +12,7 @@ import '../security/secure_identity_store.dart';
 /// This is diagnostic connectivity only; it never carries LTF2 or file data.
 abstract final class MobileUdpCandidateExchange {
   static Future<bool> publishAndProbe({
-    required NetworkInvitation invitation,
+    required Ltf2Session session,
     required SignedPeerAnnouncement desktopAnnouncement,
     required MobileIdentity identity,
     Duration probeTimeout = const Duration(seconds: 4),
@@ -63,20 +62,24 @@ abstract final class MobileUdpCandidateExchange {
         port: mapped.port,
         expiresAtEpochMillis: expiry,
       );
-      final announcement = await SignedPeerAnnouncement.create(
-        identity: identity,
-        candidates: [candidate],
-        nowEpochMillis: now,
-      );
-      await RendezvousClient.publish(
-        host: invitation.rendezvousHost,
-        port: invitation.rendezvousPort,
-        invitationToken: invitation.token,
-        signedAnnouncement: announcement.encode(),
-      );
+      // The authenticated LTF2 session already proved this device's identity.
+      // Send the candidate over that encrypted session rather than trusting a
+      // self-signed rendezvous message to trigger a network probe.
+      final response = await session.request({
+        'op': 'network.udpCandidate',
+        'candidate': {
+          'deviceId': candidate.deviceId,
+          'kind': 'server_reflexive',
+          'address': candidate.address,
+          'port': candidate.port,
+          'expiresAt': candidate.expiresAtEpochMillis,
+        },
+      });
+      if (response['ok'] != true ||
+          response['op'] != 'network.udpCandidate.accepted') return false;
 
-      // The desktop polls this same invitation room and probes from its
-      // retained STUN socket. Both endpoints send and answer KLP1 checks.
+      // The desktop probes from its retained STUN socket. Both endpoints send
+      // and answer KLP1 checks concurrently over the authenticated session.
       final remoteCandidates = desktopAnnouncement.candidates.where(
         (item) => item.kind == PeerCandidateKind.serverReflexive,
       );
