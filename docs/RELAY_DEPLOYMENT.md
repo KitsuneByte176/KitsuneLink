@@ -48,7 +48,7 @@ The rendezvous service stores at most two signed announcement envelopes per rand
 - TLS 1.2/1.3 listener; clients must validate the relay certificate.
 - 128 simultaneous rooms maximum.
 - Two peers per room, with distinct roles.
-- 30-second pairing wait, 120-second idle timeout.
+- five-minute pairing wait, 120-second idle timeout.
 - 20 GiB maximum forwarded bytes per room and two-hour maximum room age.
 - No file persistence and no payload inspection.
 - No public hosted relay or rendezvous endpoint is provided by this repository.
