@@ -32,6 +32,17 @@ public final class SignedPeerAnnouncementRegression {
         reject(() -> SignedPeerAnnouncement.decodeAndVerify(encoded, identity.id(),
                 identity.signingKey().getPublic().getEncoded(), now + 6 * 60_000L), "expired announcement accepted");
 
+        // Fixed cross-language vector shared with mobile/test/signed_peer_announcement_test.dart.
+        byte[] vector = java.util.Base64.getDecoder().decode(
+                "AAAAmktMQTEBABVraXRzdW5lLXZlY3Rvci1kZXZpY2UAAAGjGFxQAAAAAaMYYOPgAAECAwQFBgcICQoLDA0ODwEAFWtpdHN1bmUtdmVjdG9yLWRldmljZQAACzIwMy4wLjExMy43sY8AAAGjGF06YAAsMCowBQYDK2VwAyEAebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQAQNyq7fwXjSyPplelzQzuc1kM3myjO1dtj0nOjTwJVaazCYP7xplrQboGLT6PTEOQPDsW+6kVKgdscwc/7zjA1gw=");
+        byte[] vectorKey = java.util.Base64.getDecoder().decode(
+                "MCowBQYDK2VwAyEAebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=");
+        SignedPeerAnnouncement crossLanguage = SignedPeerAnnouncement.decodeAndVerify(
+                vector, "kitsune-vector-device", vectorKey, 1_800_000_000_001L);
+        if (!crossLanguage.candidates().get(0).address().equals("203.0.113.7")
+                || crossLanguage.candidates().get(0).port() != 45455)
+            throw new AssertionError("shared Java/Dart protocol vector decoded incorrectly");
+
         System.out.println("SignedPeerAnnouncementRegression: PASS");
     }
 
