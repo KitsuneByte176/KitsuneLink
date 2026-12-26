@@ -41,7 +41,7 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress -f desktop/pom.xml \
             test-compile dependency:build-classpath \
-            -Dmdep.outputFile=desktop/target/test-classpath.txt \
+            -Dmdep.outputFile=target/test-classpath.txt \
             -Dmdep.includeScope=test
       - name: Start authenticated Java WebRTC desktop peer
         run: |
