@@ -15,15 +15,21 @@ public final class RuntimeDiagnosticsHistory {
         Files.createDirectories(home);
         file = home.resolve("runtime-diagnostics.json");
         Path consent = home.resolve("runtime-diagnostics.enabled");
-        enabled = Files.isRegularFile(consent) && "enabled".equals(Files.readString(consent).trim());
-        load();
+        enabled = Files.isRegularFile(consent, LinkOption.NOFOLLOW_LINKS)
+                && "enabled".equals(Files.readString(consent).trim());
+        if (enabled) load();
+        else Files.deleteIfExists(file);
     }
 
     public synchronized boolean enabled() { return enabled; }
 
     public synchronized void setEnabled(boolean value) throws IOException {
         enabled = value;
-        if (value) Files.writeString(file.getParent().resolve("runtime-diagnostics.enabled"), "enabled", StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+        if (value) {
+            Path consent = file.getParent().resolve("runtime-diagnostics.enabled");
+            if (Files.isSymbolicLink(consent)) Files.deleteIfExists(consent);
+            Files.writeString(consent, "enabled", StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+        }
         else {
             Files.deleteIfExists(file.getParent().resolve("runtime-diagnostics.enabled"));
             samples.clear();
@@ -53,7 +59,11 @@ public final class RuntimeDiagnosticsHistory {
     }
 
     private void load() throws IOException {
-        if (!Files.isRegularFile(file)) return;
+        if (Files.isSymbolicLink(file)) {
+            Files.deleteIfExists(file);
+            return;
+        }
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return;
         try {
             Object parsed = Json.parse(Files.readString(file));
             if (parsed instanceof List<?> rows) for (Object row : rows) {
