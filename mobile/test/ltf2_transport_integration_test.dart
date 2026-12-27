@@ -54,6 +54,72 @@ void main() {
       await temp.delete(recursive: true);
     }
   });
+
+  test('mobile sender falls back to the retained authenticated session when direct transport fails', () async {
+    final controlPair = _MemoryTransport.pair();
+    final directPair = _MemoryTransport.pair();
+    final identity = MobileIdentity(
+      deviceId: '0123456789abcdef0123456789abcdef',
+      signingSeed: List<int>.generate(32, (i) => i + 1),
+    );
+    final store = SecureIdentityStore(_MemorySecretStore());
+    final serverSeed = List<int>.generate(32, (i) => 100 + i);
+    final controlServerDone = Completer<void>();
+    final directServerDone = Completer<void>();
+
+    _serveDesktopPeer(controlPair.server, serverSeed).then((_) {
+      if (!controlServerDone.isCompleted) controlServerDone.complete();
+    }, onError: (Object error, StackTrace stack) {
+      if (!controlServerDone.isCompleted) controlServerDone.completeError(error, stack);
+    });
+    _serveDesktopPeer(directPair.server, serverSeed).then((_) {
+      if (!directServerDone.isCompleted) directServerDone.complete();
+    }, onError: (Object _, StackTrace __) {
+      if (!directServerDone.isCompleted) directServerDone.complete();
+    });
+
+    final temp = await Directory.systemTemp.createTemp('kitsunelink-ltf2-fallback-');
+    Ltf2Session? controlSession;
+    Ltf2Session? directSession;
+    try {
+      controlSession = await Ltf2Client.connectOverTransport(
+        transport: controlPair.client,
+        pairingCode: 'ABCDE12345',
+        identity: identity,
+        identityStore: store,
+        expectedPeerId: 'desktop-test-identity',
+        approveFirstContact: ({required peerId, required peerName, required fingerprint}) async => true,
+      );
+      directSession = await Ltf2Client.connectOverTransport(
+        transport: directPair.client,
+        pairingCode: 'ABCDE12345',
+        identity: identity,
+        identityStore: store,
+        expectedPeerId: 'desktop-test-identity',
+        approveFirstContact: ({required peerId, required peerName, required fingerprint}) async => true,
+      );
+      directSession.attachFallback(controlSession);
+
+      // Simulate the direct data path disappearing after its authenticated
+      // LTF2 handshake. The retained control session must still complete.
+      await directPair.server._input.close();
+      final file = File('${temp.path}/fallback-payload.bin');
+      final payload = Uint8List.fromList(List<int>.generate(700000, (i) => (i * 17 + 9) & 255));
+      await file.writeAsBytes(payload, flush: true);
+      await Ltf2TransferSender.sendFiles(
+        session: directSession,
+        selected: [PlatformFile(name: 'payload.bin', size: payload.length, path: file.path)],
+        onProgress: (_, __) {},
+      );
+      await controlServerDone.future.timeout(const Duration(seconds: 15));
+      await directServerDone.future.timeout(const Duration(seconds: 15));
+    } finally {
+      await directSession?.close();
+      await controlSession?.close();
+      await temp.delete(recursive: true);
+    }
+  });
+
 }
 
 Future<void> _serveDesktopPeer(Ltf2ByteTransport transport, List<int> signingSeed) async {
