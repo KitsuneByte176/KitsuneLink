@@ -6,7 +6,18 @@ public final class RuntimeDiagnosticsHistoryRegression {
     public static void main(String[] args) throws Exception {
         Path home = Files.createTempDirectory("kl-runtime-history-");
         try {
+            // A crash between removing consent and deleting the history file
+            // must not resurrect previously collected diagnostics on restart.
+            Files.writeString(home.resolve("runtime-diagnostics.json"),
+                    "[{\"uptimeMillis\":1,\"knownPeerCount\":1,\"onlinePeerCount\":1,"
+                    + "\"registeredFeatureCount\":1,\"registeredRouteCount\":1,"
+                    + "\"registeredOperationCount\":1,\"workerPoolActive\":1,"
+                    + "\"workerPoolSize\":1,\"workerPoolQueued\":1,"
+                    + "\"schedulerPoolSize\":1,\"sampledAt\":1}]");
             RuntimeDiagnosticsHistory history = new RuntimeDiagnosticsHistory(home);
+            check(history.list().isEmpty(), "history must not load without consent");
+            check(!Files.exists(home.resolve("runtime-diagnostics.json")),
+                    "stale history must be deleted when consent is absent");
             Map<String,Object> metrics = new LinkedHashMap<>();
             for (String key : List.of("uptimeMillis", "knownPeerCount", "onlinePeerCount", "registeredFeatureCount",
                     "registeredRouteCount", "registeredOperationCount", "workerPoolActive", "workerPoolSize",
